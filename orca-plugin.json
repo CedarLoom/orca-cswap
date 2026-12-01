@@ -3,7 +3,7 @@
   "id": "cswap",
   "name": "cswap",
   "version": "0.1.0",
-  "description": "Shows the active Claude account and its 5-hour usage from claude-swap (cswap).",
+  "description": "Shows the active Claude account and its 5-hour, weekly and per-model usage from claude-swap (cswap).",
   "license": "MIT",
   "icon": "assets/icon.png",
   "engines": {
@@ -27,14 +27,14 @@
         "id": "cswap-usage",
         "text": "cswap",
         "icon": "gauge",
-        "tooltip": "Active Claude account and its 5-hour usage"
+        "tooltip": "Active Claude account and its usage"
       }
     ],
     "settings": [
       {
         "key": "usageThreshold",
-        "title": "5-hour usage alert (%)",
-        "description": "Notify once when the active account's 5-hour usage reaches this percentage.",
+        "title": "Usage alert (%)",
+        "description": "Notify once when a usage window of the active account (5 hours, the week, each model group) reaches this percentage. Gauges turn amber at it and red at 95%.",
         "type": "integer",
         "default": 80,
         "minimum": 1,

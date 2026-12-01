@@ -1,7 +1,7 @@
 // Runs the worker's activate(orca) over a mock host, with recorded cswap output in place of cswap.
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import type { CswapQuery } from './cswap-command'
-import { LIST, statusManaged } from './cswap-fixtures'
+import { LIST, NOW, statusManaged } from './cswap-fixtures'
 import { createWorker } from './worker'
 
 async function idle(): Promise<void> {}
@@ -14,7 +14,8 @@ async function start(output: Record<CswapQuery, string>) {
     every: (_ms, task) => {
       tick = task
       return () => {}
-    }
+    },
+    now: () => NOW
   })
   const host = mockHost({ settings: { usageThreshold: 80 } })
   const mounted = await mountWorker({ default: worker.activate, deactivate: worker.deactivate }, { host })
@@ -46,19 +47,23 @@ function notified(host: ReturnType<typeof mockHost>): string[] {
   return host.callsOf('notifications.show').map(titleOf)
 }
 
-void test('shows the active account and its 5-hour usage in the status bar', async () => {
+void test('shows the active account and every usage window in the status bar, toned by the highest', async () => {
   const output = { status: statusManaged(42), list: LIST }
   const { host, mounted, poll } = await start(output)
-  assert.deepEqual(statusBar(host), { text: 'work: 5h 42%', tone: 'neutral' })
+  assert.deepEqual(statusBar(host), { text: 'work: 5h 42%, Week 31%, Fable 18%', tone: 'neutral' })
 
   output.status = statusManaged(91.4)
   await poll()
-  assert.deepEqual(statusBar(host), { text: 'work: 5h 91%', tone: 'warning' })
+  assert.deepEqual(statusBar(host), { text: 'work: 5h 91%, Week 31%, Fable 18%', tone: 'warning' })
+
+  output.status = statusManaged(42, 31, 96)
+  await poll()
+  assert.deepEqual(statusBar(host), { text: 'work: 5h 42%, Week 31%, Fable 96%', tone: 'danger' })
   assert.deepEqual(mounted.refusals, [])
   await mounted.deactivate()
 })
 
-void test('notifies once per crossing of the threshold, not on every refresh', async () => {
+void test('notifies once per crossing of the threshold in each window, not on every refresh', async () => {
   const output = { status: statusManaged(42), list: LIST }
   const { host, mounted, poll } = await start(output)
   // One tick at a time: each reads the alert state the previous one stored.
@@ -70,13 +75,26 @@ void test('notifies once per crossing of the threshold, not on every refresh', a
   await pollWith(statusManaged(90))
   await pollWith(statusManaged(50))
   await pollWith(statusManaged(81))
-  await pollWith(statusManaged(81))
-  // `cswap move` put another account in the same slot: its crossing is its own.
-  await pollWith(statusManaged(88).replace('work@example.com', 'team@example.com'))
-  assert.deepEqual(notified(host), ['Claude usage at 85%', 'Claude usage at 81%', 'Claude usage at 88%'])
+  await pollWith(statusManaged(81, 80))
+  await pollWith(statusManaged(81, 82, 85))
+  await pollWith(statusManaged(81, 82, 90))
+  await pollWith(statusManaged(81, 82, 10))
+  await pollWith(statusManaged(81, 82, 81))
+  // `cswap move` put another account in the same slot: its crossings are its own.
+  await pollWith(statusManaged(88, 20, 20).replace('work@example.com', 'team@example.com'))
+  assert.deepEqual(notified(host), [
+    'Claude usage at 85%: Session, 5 hours',
+    'Claude usage at 81%: Session, 5 hours',
+    'Claude usage at 80%: Week, all models',
+    'Claude usage at 85%: Week, Fable',
+    'Claude usage at 81%: Week, Fable',
+    'Claude usage at 88%: Session, 5 hours'
+  ])
   assert.deepEqual(host.data().storage, {
-    'alert:work@example.com:00000000-0000-4000-8000-000000000002': true,
-    'alert:team@example.com:00000000-0000-4000-8000-000000000002': true
+    'alert:work@example.com:00000000-0000-4000-8000-000000000002:fiveHour': true,
+    'alert:work@example.com:00000000-0000-4000-8000-000000000002:sevenDay': true,
+    'alert:work@example.com:00000000-0000-4000-8000-000000000002:scoped:Fable': true,
+    'alert:team@example.com:00000000-0000-4000-8000-000000000002:fiveHour': true
   })
   await mounted.deactivate()
 })
@@ -95,22 +113,13 @@ void test('shows an error instead of stale data when the shape is unknown', asyn
   await mounted.deactivate()
 })
 
-void test('answers the panel with the accounts cswap lists', async () => {
+void test('answers the panel with the accounts cswap lists, the threshold and the reading time', async () => {
   const { mounted } = await start({ status: statusManaged(42), list: LIST })
-  assert.deepEqual(await mounted.request('cswap.accounts'), {
-    ok: true,
-    accounts: [
-      {
-        number: 1,
-        name: 'personal@example.com',
-        email: 'personal@example.com',
-        organizationUuid: '',
-        active: false,
-        usageStatus: 'token_expired',
-        fiveHourPct: null
-      },
-      { number: 2, name: 'work', email: 'work@example.com', organizationUuid: '00000000-0000-4000-8000-000000000002', active: true, usageStatus: 'ok', fiveHourPct: 42 }
-    ]
+  const answer = await mounted.request('cswap.accounts')
+  assert.deepEqual(answer.ok ? { names: answer.accounts.map((account) => account.name), threshold: answer.threshold, fetchedAt: answer.fetchedAt } : answer, {
+    names: ['personal@example.com', 'work', 'lab'],
+    threshold: 80,
+    fetchedAt: NOW
   })
   await mounted.deactivate()
 })

@@ -1,21 +1,32 @@
-// Lists the accounts `cswap list --json` reports; read only. Orca compiles the JSX when the panel loads.
+// Shows the accounts `cswap list --json` reports, one card each with a gauge per usage window; read
+// only. Orca compiles the JSX when the panel loads.
 import {
   atom,
+  Badge,
+  Box,
   Button,
   Callout,
+  Code,
   EmptyState,
+  env,
+  Grid,
   Heading,
+  IconButton,
   plugin,
+  Progress,
   read,
+  RelativeTime,
   Row,
   set,
   Spinner,
   Stack,
-  Table,
-  type TableRow
+  Text,
+  type IconName,
+  type Tone
 } from 'orca'
 import type { Account } from './cswap-json'
 import type { AccountsAnswer } from './protocol'
+import { highestPct, percentText, runsOutAt, toneOf, windowDetails, windowsOf, type NamedWindow, type WindowKind } from './usage-windows'
 
 /** The worker's last answer; null while it loads. */
 const answer = atom<AccountsAnswer | null>(null)
@@ -33,32 +44,99 @@ export function setup(): void {
   void load()
 }
 
-const COLUMNS = [
-  { key: 'number', label: '#', width: 'xs' },
-  { key: 'account', label: 'Account' },
-  { key: 'usage', label: '5h usage', align: 'end', width: 'sm' },
-  { key: 'active', label: 'Active', width: 'xs' }
-] as const
+const ICONS: Record<WindowKind, IconName> = { session: 'activity', week: 'calendar', scoped: 'star' }
 
-function usageCell(account: Account): string {
-  if (account.fiveHourPct !== null) return `${Math.round(account.fiveHourPct)}%`
-  return account.usageStatus === 'ok' ? '-' : account.usageStatus.replaceAll('_', ' ')
+/** A progress ring is not in Orca's component set: a bar, with the percent and tone beside it. */
+function Gauge({ window, threshold }: { window: NamedWindow; threshold: number }) {
+  const { pct, countdown } = window.usage
+  const tone = toneOf(pct, threshold)
+  const tinted = tone !== 'neutral'
+  return (
+    <Box gap="xs" padding="xs" radius="md" border={tinted ? tone : false} background={tinted ? tone : 'none'}>
+      <Row justify="between" align="center" gap="xs">
+        <Button variant="ghost" size="xs" icon={ICONS[window.kind]} tone={tone} tooltip={windowDetails(window, env.locale)}>
+          {window.short}
+        </Button>
+        <Text weight="semibold" tone={tone}>
+          {percentText(pct)}
+        </Text>
+      </Row>
+      <Progress label={window.title} labelHidden value={pct ?? 0} />
+      <Text muted size="xs" truncate>
+        {countdown === null ? '-' : `in ${countdown}`}
+      </Text>
+    </Box>
+  )
 }
 
-function toRow(account: Account): TableRow {
-  return {
-    key: String(account.number),
-    cells: {
-      number: account.number,
-      account: account.name,
-      usage: usageCell(account),
-      active: account.active ? 'Active' : ''
-    }
+function AccountHeader({ account }: { account: Account }) {
+  return (
+    <Row gap="sm" align="center">
+      <Badge>{`#${account.number}`}</Badge>
+      <Box grow gap="none" minWidth={0}>
+        <Text weight="semibold" truncate>
+          {account.name}
+        </Text>
+        <Text muted size="sm">
+          {account.plan ?? '-'}
+        </Text>
+      </Box>
+      {account.active ? <Badge tone="accent">Active</Badge> : null}
+    </Row>
+  )
+}
+
+function LoginNotice({ account }: { account: Account }) {
+  if (account.loginExpired) {
+    return (
+      <Callout tone="danger" icon="warning" title="Login expired">
+        Run <Code>{`cswap login ${account.number}`}</Code> in a terminal.
+      </Callout>
+    )
   }
+  if (account.usageStatus === 'ok') return null
+  return (
+    <Text muted size="sm">
+      {`No usage reading: ${account.usageStatus.replaceAll('_', ' ')}`}
+    </Text>
+  )
 }
 
-function Body() {
-  const current = read(answer)
+/** One line per window that runs out before its reset at the current pace. */
+function RunOutNotes({ windows }: { windows: readonly NamedWindow[] }) {
+  const notes = windows.flatMap((window) => {
+    const at = runsOutAt(window.usage, env.locale)
+    return at === null ? [] : [{ id: window.id, text: `${window.title} runs out ${at}, before it resets.` }]
+  })
+  return notes.map((note) => (
+    <Text key={note.id} tone="warning" size="sm">
+      {note.text}
+    </Text>
+  ))
+}
+
+function borderOf(account: Account, threshold: number, windows: readonly NamedWindow[]): Tone | true {
+  if (account.active) return 'accent'
+  return toneOf(highestPct(windows), threshold) === 'neutral' ? true : 'warning'
+}
+
+function AccountCard({ account, threshold }: { account: Account; threshold: number }) {
+  const windows = windowsOf(account)
+  return (
+    <Box border={borderOf(account, threshold, windows)} radius="lg" padding="sm" gap="sm" background="card">
+      <AccountHeader account={account} />
+      <LoginNotice account={account} />
+      <Grid columns={3} gap="sm">
+        {windows.map((window) => (
+          <Gauge key={window.id} window={window} threshold={threshold} />
+        ))}
+      </Grid>
+      <RunOutNotes windows={windows} />
+    </Box>
+  )
+}
+
+function Body({ current }: { current: AccountsAnswer | null }) {
   if (current === null) return <Spinner label="Loading accounts" />
   if (!current.ok) {
     return (
@@ -70,19 +148,33 @@ function Body() {
   if (current.accounts.length === 0) {
     return <EmptyState title="No accounts" description="cswap manages no Claude accounts yet." />
   }
-  return <Table label="Claude accounts" columns={COLUMNS} rows={current.accounts.map(toRow)} />
+  return current.accounts.map((account) => <AccountCard key={String(account.number)} account={account} threshold={current.threshold} />)
+}
+
+function Subtitle({ current }: { current: AccountsAnswer | null }) {
+  if (current === null || !current.ok) return null
+  return (
+    <Text muted size="sm">
+      Updated <RelativeTime at={current.fetchedAt} />, alert at {percentText(current.threshold)}
+    </Text>
+  )
 }
 
 export default function Panel() {
+  const current = read(answer)
   return (
     <Stack gap="md">
-      <Row justify="between">
-        <Heading>Claude accounts</Heading>
-        <Button variant="ghost" onPress={load}>
-          Refresh
-        </Button>
+      <Row justify="between" align="center">
+        <Box gap="none">
+          <Heading>Claude accounts</Heading>
+          <Subtitle current={current} />
+        </Box>
+        <IconButton icon="refresh" label="Refresh usage" variant="ghost" onPress={load} />
       </Row>
-      <Body />
+      <Body current={current} />
+      <Text muted size="sm">
+        Read-only view. Switch accounts with cswap in a terminal.
+      </Text>
     </Stack>
   )
 }

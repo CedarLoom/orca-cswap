@@ -1,7 +1,10 @@
-// Output of claude-swap 1.1.0 (`schemaVersion` 1) for the tests, with example addresses and ids.
+// Output of claude-swap (`schemaVersion` 1) for the tests, with example addresses and ids.
 
-/** `cswap status --json` for a managed active account with `pct` of its 5-hour usage spent. */
-export function statusManaged(pct: number): string {
+/** The time the fixtures were read at: 2026-12-01T18:00:00Z. */
+export const NOW = Date.parse('2026-12-01T18:00:00Z')
+
+/** `cswap status --json` for a managed active account with these percents of its 5-hour, weekly and Fable weekly usage spent. */
+export function statusManaged(fiveHour: number, sevenDay = 31, fable = 18): string {
   return JSON.stringify({
     schemaVersion: 1,
     active: {
@@ -13,16 +16,28 @@ export function statusManaged(pct: number): string {
       managed: true,
       usageStatus: 'ok',
       usage: {
-        fiveHour: { pct, resetsAt: '2026-12-01T20:00:00+00:00', countdown: '2h 10m', clock: '20:00' },
+        fiveHour: { pct: fiveHour, resetsAt: '2026-12-01T20:00:00+00:00', countdown: '2h 10m', clock: '20:00' },
         sevenDay: {
-          pct: 31.0,
+          pct: sevenDay,
           resetsAt: '2026-12-05T08:00:00+00:00',
           countdown: '3d 14h',
           clock: 'Sat 08:00',
           expectedPct: 52.4,
           aheadOfPace: false,
           willLastToReset: true
-        }
+        },
+        scoped: [
+          {
+            pct: fable,
+            resetsAt: '2026-12-05T08:00:00+00:00',
+            countdown: '3d 14h',
+            clock: 'Sat 08:00',
+            expectedPct: 52.4,
+            aheadOfPace: false,
+            willLastToReset: true,
+            name: 'Fable'
+          }
+        ]
       },
       alias: 'work',
       usageFetchedAt: '2026-12-01T17:50:12Z',
@@ -59,6 +74,7 @@ export const ERROR_ENVELOPE = JSON.stringify({
   error: { type: 'ConfigError', message: 'No accounts are managed yet' }
 })
 
+/** Account 1 needs a new login, account 2 is active with a Fable window that runs out early, account 3 has fields of unknown types. */
 export const LIST = JSON.stringify(
   {
     schemaVersion: 1,
@@ -73,7 +89,8 @@ export const LIST = JSON.stringify(
         active: false,
         usageStatus: 'token_expired',
         usage: null,
-        loginExpiresAt: '2026-12-02T09:00:00Z'
+        loginExpiresAt: '2026-11-30T09:00:00Z',
+        plan: { label: 'Pro', tier: 'default_claude_pro', expired: false, fetchedAt: '2026-11-29T08:00:00Z' }
       },
       {
         number: 2,
@@ -85,12 +102,52 @@ export const LIST = JSON.stringify(
         usageStatus: 'ok',
         usage: {
           fiveHour: { pct: 42.0, resetsAt: '2026-12-01T20:00:00+00:00', countdown: '2h 10m', clock: '20:00' },
-          sevenDay: { pct: 31.0, resetsAt: '2026-12-05T08:00:00+00:00', countdown: '3d 14h', clock: 'Sat 08:00' }
+          sevenDay: {
+            pct: 61.0,
+            resetsAt: '2026-12-05T08:00:00+00:00',
+            countdown: '3d 14h',
+            clock: 'Sat 08:00',
+            expectedPct: 52.4,
+            aheadOfPace: true,
+            willLastToReset: true
+          },
+          scoped: [
+            {
+              pct: 92.0,
+              resetsAt: '2026-12-05T08:00:00+00:00',
+              countdown: '3d 14h',
+              clock: 'Sat 08:00',
+              expectedPct: 52.4,
+              aheadOfPace: true,
+              projectedExhaustionAt: '2026-12-03T09:00:00Z',
+              willLastToReset: false,
+              name: 'Fable'
+            }
+          ]
         },
         alias: 'work',
+        loginExpiresAt: '2027-01-15T09:00:00Z',
         plan: { label: 'Max 5x', tier: 'default_claude_max_5x', expired: false, fetchedAt: '2026-12-01T08:00:00Z' },
         usageFetchedAt: '2026-12-01T17:50:12Z',
         usageAgeSeconds: 48
+      },
+      {
+        number: 3,
+        email: 'lab@example.com',
+        organizationName: '',
+        organizationUuid: '',
+        isOrganization: false,
+        active: false,
+        usageStatus: 'ok',
+        usage: {
+          fiveHour: { pct: 12.0, countdown: '4h 31m', clock: '22:30' },
+          sevenDay: { pct: '33', countdown: 7, aheadOfPace: 'no' },
+          scoped: [{ pct: 5.0 }, 'Fable', { pct: 0.0, name: 'Fable', willLastToReset: null }],
+          spend: { used: 0, limit: 0, pct: 0, currency: 'USD' }
+        },
+        alias: 'lab',
+        loginExpiresAt: 'soon',
+        plan: 'Pro'
       }
     ]
   },
