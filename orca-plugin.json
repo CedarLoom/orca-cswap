@@ -1,11 +1,13 @@
 {
   "manifestVersion": 2,
-  "id": "orca-cswap",
+  "id": "cswap",
   "name": "cswap",
   "version": "0.1.0",
-  "description": "A sidebar panel and the worker that answers it.",
+  "description": "Shows the active Claude account and its 5-hour usage from claude-swap (cswap).",
+  "license": "MIT",
+  "icon": "assets/icon.png",
   "engines": {
-    "orca": ">=1.4.246"
+    "orca": ">=1.4.248"
   },
   "execution": "trusted-worker",
   "pluginApi": 1,
@@ -13,15 +15,40 @@
   "contributes": {
     "panels": [
       {
-        "id": "orca-cswap",
+        "id": "cswap",
         "title": "cswap",
-        "icon": "blocks",
+        "icon": "gauge",
         "entry": "src/panel.tsx",
         "ui": "components"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "cswap-usage",
+        "text": "cswap",
+        "icon": "gauge",
+        "tooltip": "Active Claude account and its 5-hour usage"
+      }
+    ],
+    "settings": [
+      {
+        "key": "usageThreshold",
+        "title": "5-hour usage alert (%)",
+        "description": "Notify once when the active account's 5-hour usage reaches this percentage.",
+        "type": "integer",
+        "default": 80,
+        "minimum": 1,
+        "maximum": 100
       }
     ]
   },
   "capabilities": [
+    {
+      "kind": "notifications:show"
+    },
+    {
+      "kind": "settings:own"
+    },
     {
       "kind": "storage:own"
     }

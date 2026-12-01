@@ -1,29 +1,29 @@
 // `orca plugin test .` runs this in Node with the same runtime and checks Orca uses.
 import { assert, mockHost, mount, test } from 'orca/testing'
 import * as panel from './panel'
+import type { AccountsAnswer } from './protocol'
 
-test('shows the worker total and adds the step', async () => {
-  let total = 4
-  // Stands in for src/worker.ts: what each plugin.request answers.
-  const host = mockHost({
-    requests: {
-      'counter.get': () => ({ total }),
-      'counter.add': ({ by }) => ({ total: (total += by) })
-    }
-  })
+const ACCOUNTS: AccountsAnswer = {
+  ok: true,
+  accounts: [
+    { number: 1, name: 'personal@example.com', email: 'personal@example.com', organizationUuid: '', active: false, usageStatus: 'token_expired', fiveHourPct: null },
+    { number: 2, name: 'work', email: 'work@example.com', organizationUuid: '00000000-0000-4000-8000-000000000002', active: true, usageStatus: 'ok', fiveHourPct: 42.4 }
+  ]
+}
+
+test('lists the accounts and replaces them with the error a refresh reports', async () => {
+  let answer: AccountsAnswer = ACCOUNTS
+  const host = mockHost({ requests: { 'cswap.accounts': () => answer } })
   const view = await mount(panel, { host })
-  assert.equal(view.find({ role: 'status' })?.text, '4')
+  const table = { label: 'Claude accounts' }
+  assert.deepEqual(view.rowsOf(table), ['1', '2'])
+  assert.match(view.find(table)?.text ?? '', /work.*42%.*Active/)
 
-  await view.press({ text: 'Add 1' })
-  assert.equal(view.find({ role: 'status' })?.text, '5')
-
-  await view.press({ text: 'Step 10' })
-  await view.press({ text: 'Add 10' })
-  assert.equal(view.find({ role: 'status' })?.text, '15')
-
-  // Another open panel added: the worker posts the new total.
-  await view.post('counter.changed', { total: 20 })
-  assert.equal(view.find({ role: 'status' })?.text, '20')
+  answer = { ok: false, error: 'Unexpected cswap output: accounts is not a list' }
+  await view.press({ text: 'Refresh' })
+  assert.equal(view.find(table), null)
+  assert.match(view.summary().join('\n'), /Callout danger/)
+  assert.ok(view.find({ text: /accounts is not a list/ }))
   assert.deepEqual(view.errors, [])
   assert.deepEqual(view.refusals, [])
   await view.unmount()

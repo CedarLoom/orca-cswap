@@ -1,5 +1,5 @@
 {
-  "name": "orca-cswap",
+  "name": "cswap",
   "private": true,
   "license": "MIT",
   "devDependencies": {
