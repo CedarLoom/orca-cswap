@@ -9,6 +9,8 @@ export type Account = {
   /** The alias when the account has one, else its e-mail address. */
   name: string
   email: string
+  /** Empty for a personal account; with `email`, what identifies the account (`number` is a slot `cswap move` changes). */
+  organizationUuid: string
   active: boolean
   /** `ok` when `fiveHourPct` comes from a fresh reading; otherwise why there is none (`token_expired`, ...). */
   usageStatus: string
@@ -77,6 +79,7 @@ function readAccount(row: JsonObject, active: boolean): Account {
     number: field(row, 'number', isInteger, 'an integer'),
     name: alias || email,
     email,
+    organizationUuid: field(row, 'organizationUuid', isString, 'a string'),
     active,
     usageStatus,
     fiveHourPct: fiveHourPct(usageStatus, row.usage)

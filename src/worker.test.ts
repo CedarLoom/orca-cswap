@@ -48,8 +48,14 @@ test('notifies once per crossing of the threshold, not on every refresh', async 
     output.status = statusManaged(pct)
     await poll()
   }
-  assert.deepEqual(notified(host), ['Claude usage at 85%', 'Claude usage at 81%'])
-  assert.deepEqual(host.data().storage, { 'alert-2': true })
+  // `cswap move` put another account in the same slot: its crossing is its own.
+  output.status = statusManaged(88).replace('work@example.com', 'team@example.com')
+  await poll()
+  assert.deepEqual(notified(host), ['Claude usage at 85%', 'Claude usage at 81%', 'Claude usage at 88%'])
+  assert.deepEqual(host.data().storage, {
+    'alert:work@example.com:00000000-0000-4000-8000-000000000002': true,
+    'alert:team@example.com:00000000-0000-4000-8000-000000000002': true
+  })
   await mounted.deactivate()
 })
 
@@ -76,11 +82,12 @@ test('answers the panel with the accounts cswap lists', async () => {
         number: 1,
         name: 'personal@example.com',
         email: 'personal@example.com',
+        organizationUuid: '',
         active: false,
         usageStatus: 'token_expired',
         fiveHourPct: null
       },
-      { number: 2, name: 'work', email: 'work@example.com', active: true, usageStatus: 'ok', fiveHourPct: 42 }
+      { number: 2, name: 'work', email: 'work@example.com', organizationUuid: '00000000-0000-4000-8000-000000000002', active: true, usageStatus: 'ok', fiveHourPct: 42 }
     ]
   })
   await mounted.deactivate()

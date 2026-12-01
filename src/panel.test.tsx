@@ -6,8 +6,8 @@ import type { AccountsAnswer } from './protocol'
 const ACCOUNTS: AccountsAnswer = {
   ok: true,
   accounts: [
-    { number: 1, name: 'personal@example.com', email: 'personal@example.com', active: false, usageStatus: 'token_expired', fiveHourPct: null },
-    { number: 2, name: 'work', email: 'work@example.com', active: true, usageStatus: 'ok', fiveHourPct: 42.4 }
+    { number: 1, name: 'personal@example.com', email: 'personal@example.com', organizationUuid: '', active: false, usageStatus: 'token_expired', fiveHourPct: null },
+    { number: 2, name: 'work', email: 'work@example.com', organizationUuid: '00000000-0000-4000-8000-000000000002', active: true, usageStatus: 'ok', fiveHourPct: 42.4 }
   ]
 }
 

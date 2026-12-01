@@ -55,8 +55,8 @@ async function showStatus(orca: OrcaWorkerApi, active: ActiveAccount, threshold:
 
 async function alertOnCrossing(orca: OrcaWorkerApi, active: ActiveAccount, threshold: number): Promise<void> {
   if (active.kind !== 'managed' || active.account.fiveHourPct === null) return
-  const { number, name, fiveHourPct } = active.account
-  const key = `alert-${number}`
+  const { email, organizationUuid, name, fiveHourPct } = active.account
+  const key = `alert:${email}:${organizationUuid}`
   const wasAbove = (await orca.storage.get(key)) === true
   const { above, notify } = nextAlert(wasAbove, fiveHourPct, threshold)
   if (notify) {

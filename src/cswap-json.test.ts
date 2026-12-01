@@ -6,7 +6,7 @@ import { parseList, parseStatus } from './cswap-json'
 test('reads the active account from cswap status --json', () => {
   assert.deepEqual(parseStatus(statusManaged(42.5)), {
     kind: 'managed',
-    account: { number: 2, name: 'work', email: 'work@example.com', active: true, usageStatus: 'ok', fiveHourPct: 42.5 }
+    account: { number: 2, name: 'work', email: 'work@example.com', organizationUuid: '00000000-0000-4000-8000-000000000002', active: true, usageStatus: 'ok', fiveHourPct: 42.5 }
   })
   assert.deepEqual(parseStatus(STATUS_EXPIRED), {
     kind: 'managed',
@@ -14,6 +14,7 @@ test('reads the active account from cswap status --json', () => {
       number: 1,
       name: 'personal@example.com',
       email: 'personal@example.com',
+      organizationUuid: '',
       active: true,
       usageStatus: 'token_expired',
       fiveHourPct: null
