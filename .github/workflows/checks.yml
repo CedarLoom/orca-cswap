@@ -49,28 +49,33 @@ jobs:
           node-version: 22.23.4
       - name: Install
         run: npm ci --ignore-scripts --no-audit --no-fund
-      # The Orca CLI from the server-only Linux build of the release, checked against its published SHA-256 and bumped by
-      # hand. The engines range in orca-plugin.json stays at or below this version.
+      # The Orca CLI from the Linux package of the release, checked against its published SHA-256 and bumped by hand. Only
+      # the CLI and the plugin runtime and typings are unpacked; the CLI runs on the Node.js above. The engines range in
+      # orca-plugin.json stays at or below this version.
       - name: Install the Orca CLI
         env:
           GH_TOKEN: ${{ github.token }}
           ORCA_VERSION: 1.4.283
-          ORCA_SHA256: 0990e83334ac4a271ab2a6c5e9eea908e5cdb0b98010e4afa0ae65179cc313bc
+          ORCA_SHA256: 9e30595084a9ac6fca018fe3679766567c76bf8d0b1bbde40ed1b0f02b98ecab
         run: |
           cd "$RUNNER_TEMP"
-          gh release download "v$ORCA_VERSION" --repo stablyai/orca --pattern orca-server-linux-x64.tar.gz
-          echo "$ORCA_SHA256  orca-server-linux-x64.tar.gz" | sha256sum -c -
-          tar xzf orca-server-linux-x64.tar.gz
-          echo "$RUNNER_TEMP/orca-server-$ORCA_VERSION-linux-x64/bin" >> "$GITHUB_PATH"
+          deb="orca-ide_${ORCA_VERSION}_amd64.deb"
+          gh release download "v$ORCA_VERSION" --repo stablyai/orca --pattern "$deb"
+          echo "$ORCA_SHA256  $deb" | sha256sum -c -
+          mkdir orca bin
+          dpkg-deb --fsys-tarfile "$deb" | tar -x -C orca ./opt/Orca/resources/app.asar.unpacked ./opt/Orca/resources/plugins
+          printf '#!/bin/sh\nexec node "%s" "$@"\n' "$RUNNER_TEMP/orca/opt/Orca/resources/app.asar.unpacked/out/cli/index.js" > bin/orca
+          chmod +x bin/orca
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       # The typings are generated into .orca/types (ignored by Git) for the Orca version above.
       - name: Typecheck
-        run: orca-ide plugin types . && npx tsc -p .
+        run: orca plugin types . && npx tsc -p .
       - name: orca plugin validate
-        run: orca-ide plugin validate .
+        run: orca plugin validate .
       - name: orca plugin check
-        run: orca-ide plugin check .
+        run: orca plugin check .
       - name: orca plugin test
-        run: orca-ide plugin test .
+        run: orca plugin test .
 
   dependency-review:
     if: github.repository == 'CedarLoom/orca-cswap' && github.event_name == 'pull_request' && !github.event.repository.private
