@@ -1,0 +1,8 @@
+{
+  "name": "orca-cswap",
+  "private": true,
+  "license": "MIT",
+  "devDependencies": {
+    "typescript": "7.0.2"
+  }
+}

@@ -1,0 +1,8 @@
+version = 1
+
+# Copyright and license of every file, checked by `reuse lint`.
+
+[[annotations]]
+path = "**"
+SPDX-FileCopyrightText = "2026 CedarLoom contributors"
+SPDX-License-Identifier = "MIT"

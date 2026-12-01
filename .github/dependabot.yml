@@ -1,0 +1,24 @@
+# Version updates for the `uses:` pins (SHA plus version comment) and the npm dev dependencies.
+# Not covered, bumped by hand: node-version and the pinned tool versions in checks.yml. Each version update waits until
+# the release is 3 days old (cooldown): a release withdrawn within that time never reaches a version-update pull
+# request. Security updates are not delayed (the cooldown applies to version updates only).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 3
+    groups:
+      actions:
+        patterns: ['*']
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 3
+    groups:
+      npm:
+        patterns: ['*']
