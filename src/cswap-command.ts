@@ -1,5 +1,13 @@
 // The only commands the plugin runs: `cswap status --json` and `cswap list --json`, without a shell.
-import type { ExecFile } from 'node:child_process'
+import type { ExecFileException } from 'node:child_process'
+
+/** The one call shape of `execFile` from node:child_process the runner makes; tests pass a fake. */
+export type ExecFile = (
+  file: string,
+  args: readonly string[],
+  options: { shell: false; timeout: number; maxBuffer: number; encoding: 'utf8'; windowsHide: boolean },
+  callback: (error: ExecFileException | null, stdout: string, stderr: string) => void
+) => unknown
 
 export type CswapQuery = 'status' | 'list'
 
@@ -22,7 +30,8 @@ function argumentsFor(query: string): readonly string[] {
   }
 }
 
-export function createCswapRunner(execFile: ExecFile): RunCswap {
+/** Takes any string: a query other than the allowed ones is refused before anything runs. */
+export function createCswapRunner(execFile: ExecFile): (query: string) => Promise<string> {
   return (query) =>
     new Promise((resolve, reject) => {
       const args = argumentsFor(query)

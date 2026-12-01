@@ -92,17 +92,17 @@ async function listAccounts(run: RunCswap): Promise<AccountsAnswer> {
 }
 
 export function createWorker({ run, every }: WorkerDeps) {
-  let stop = (): void => {}
+  let stop: (() => void) | undefined
   return {
-    async activate(orca: OrcaWorkerApi): Promise<void> {
+    activate: async (orca: OrcaWorkerApi): Promise<void> => {
       orca.panels.handle('cswap.accounts', () => listAccounts(run))
       const poll = (): Promise<void> =>
         refreshStatus(orca, run).catch((error: unknown) => orca.log(`Status refresh failed: ${message(error)}`))
       stop = every(POLL_MS, poll)
       await poll()
     },
-    deactivate(): void {
-      stop()
+    deactivate: (): void => {
+      stop?.()
     }
   }
 }
