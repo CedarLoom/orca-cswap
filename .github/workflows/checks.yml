@@ -50,7 +50,7 @@ jobs:
       - name: Install
         run: npm ci --ignore-scripts --no-audit --no-fund
       # The Orca CLI from the Linux package of the release, checked against its published SHA-256 and bumped by hand. Only
-      # the CLI and the plugin runtime and typings are unpacked; the CLI runs on the Node.js above. The engines range in
+      # the CLI, its modules and the plugin runtime and typings are unpacked; the CLI runs on the Node.js above. The engines range in
       # orca-plugin.json stays at or below this version.
       - name: Install the Orca CLI
         env:
@@ -63,7 +63,7 @@ jobs:
           gh release download "v$ORCA_VERSION" --repo stablyai/orca --pattern "$deb"
           echo "$ORCA_SHA256  $deb" | sha256sum -c -
           mkdir orca bin
-          dpkg-deb --fsys-tarfile "$deb" | tar -x -C orca ./opt/Orca/resources/app.asar.unpacked ./opt/Orca/resources/plugins
+          dpkg-deb --fsys-tarfile "$deb" | tar -x -C orca ./opt/Orca/resources/app.asar.unpacked ./opt/Orca/resources/node_modules ./opt/Orca/resources/plugins
           printf '#!/bin/sh\nexec node "%s" "$@"\n' "$RUNNER_TEMP/orca/opt/Orca/resources/app.asar.unpacked/out/cli/index.js" > bin/orca
           chmod +x bin/orca
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
