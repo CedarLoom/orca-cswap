@@ -12,6 +12,13 @@ Orca installs the newest `vX.Y.Z` release tag. The plugin runs its own worker, s
 
 It needs [claude-swap](https://github.com/realiti4/claude-swap) on the `PATH` Orca sees, as `cswap`.
 
+## More from CedarLoom
+
+- [CedarLoom](https://cedarloom.github.io/cedarloom/)
+- [App](https://cedarloom.github.io/app/)
+- [Directory](https://cedarloom.github.io/directory/)
+- Orca plugins: [orca-cedarloom](https://cedarloom.github.io/orca-cedarloom/), **orca-cswap** (this plugin), [orca-ponytail](https://cedarloom.github.io/orca-ponytail/)
+
 ## What it shows
 
 - **Status bar**: the active account (its alias, else its e-mail address) and the share of its 5-hour usage spent, from `cswap status --json` once a minute.
