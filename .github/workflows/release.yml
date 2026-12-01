@@ -1,0 +1,43 @@
+name: Release
+
+# Nothing releases until a maintainer merges the release pull request. release-please keeps one release pull request
+# open from the Conventional Commits on main (release-please-config.json). Its merge creates the tag vX.Y.Z and the
+# GitHub Release: `orca plugin install CedarLoom/orca-cswap` installs the newest vX.Y.Z tag, so tags carry no component
+# prefix.
+#
+# The release pull request opens with a GitHub App token when one is configured, so that its required checks run without
+# approval (a pull request changed with GITHUB_TOKEN starts no runs until someone approves them). Without one the job
+# falls back to GITHUB_TOKEN, and a maintainer approves the runs on the release pull request.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  release-please:
+    if: github.repository == 'CedarLoom/orca-cswap'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # A later push never cancels the run of the release merge, which creates the tag and the Release.
+    concurrency:
+      group: ${{ github.workflow }}-release-please
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+    steps:
+      - id: app-token
+        if: ${{ vars.RELEASE_APP_CLIENT_ID != '' }}
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-issues: write
+      - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        with:
+          token: ${{ steps.app-token.outputs.token || secrets.GITHUB_TOKEN }}
