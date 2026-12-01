@@ -1,6 +1,6 @@
 {
   "manifestVersion": 2,
-  "id": "orca-cswap",
+  "id": "cswap",
   "name": "cswap",
   "version": "0.1.0",
   "description": "Shows the active Claude account and its 5-hour usage from claude-swap (cswap).",
@@ -13,7 +13,7 @@
   "contributes": {
     "panels": [
       {
-        "id": "orca-cswap",
+        "id": "cswap",
         "title": "cswap",
         "icon": "gauge",
         "entry": "src/panel.tsx",

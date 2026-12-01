@@ -5,11 +5,10 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import { createCswapRunner, type RunCswap } from './cswap-command'
 import { parseList, parseStatus, type ActiveAccount } from './cswap-json'
 import type { AccountsAnswer } from './protocol'
-import { nextAlert, readAlertState } from './usage-alert'
+import { nextAlert } from './usage-alert'
 
 const STATUS_ITEM = 'cswap-usage'
 const THRESHOLD_SETTING = 'usageThreshold'
-const ALERT_KEY = 'alert'
 const POLL_MS = 60_000
 
 export type WorkerDeps = {
@@ -57,15 +56,17 @@ async function showStatus(orca: OrcaWorkerApi, active: ActiveAccount, threshold:
 async function alertOnCrossing(orca: OrcaWorkerApi, active: ActiveAccount, threshold: number): Promise<void> {
   if (active.kind !== 'managed' || active.account.fiveHourPct === null) return
   const { number, name, fiveHourPct } = active.account
-  const previous = readAlertState(await orca.storage.get(ALERT_KEY))
-  const { state, notify } = nextAlert(previous, number, fiveHourPct, threshold)
-  await orca.storage.set(ALERT_KEY, state)
+  const key = `alert-${number}`
+  const wasAbove = (await orca.storage.get(key)) === true
+  const { above, notify } = nextAlert(wasAbove, fiveHourPct, threshold)
   if (notify) {
     await orca.host.call('notifications.show', {
       title: `Claude usage at ${percent(fiveHourPct)}`,
       body: `${name} has spent ${percent(fiveHourPct)} of its 5-hour usage (alert at ${percent(threshold)}).`
     })
   }
+  // Written after the notification, so a failed one is tried again on the next poll.
+  if (above !== wasAbove) await orca.storage.set(key, above)
 }
 
 async function refreshStatus(orca: OrcaWorkerApi, run: RunCswap): Promise<void> {

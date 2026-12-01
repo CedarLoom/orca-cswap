@@ -49,7 +49,7 @@ test('notifies once per crossing of the threshold, not on every refresh', async 
     await poll()
   }
   assert.deepEqual(notified(host), ['Claude usage at 85%', 'Claude usage at 81%'])
-  assert.deepEqual(host.data().storage, { alert: { account: 2, above: true } })
+  assert.deepEqual(host.data().storage, { 'alert-2': true })
   await mounted.deactivate()
 })
 
