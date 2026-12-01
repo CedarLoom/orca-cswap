@@ -19,6 +19,8 @@ jobs:
   release-please:
     if: github.repository == 'CedarLoom/orca-cswap'
     runs-on: ubuntu-latest
+    # The App's private key is a secret of this environment, which only runs on main (AGENTS.md).
+    environment: release
     timeout-minutes: 10
     # A later push never cancels the run of the release merge, which creates the tag and the Release.
     concurrency:
