@@ -1,7 +1,6 @@
 // The security boundary: the runner starts only `cswap status --json` and `cswap list --json`, without a shell.
-import type { ExecFile } from 'node:child_process'
 import { assert, test } from 'orca/testing'
-import { createCswapRunner, type CswapQuery } from './cswap-command'
+import { createCswapRunner, type ExecFile } from './cswap-command'
 
 function recordingExecFile() {
   const calls: { file: string; args: string[]; shell: boolean }[] = []
@@ -13,7 +12,7 @@ function recordingExecFile() {
   return { calls, run: createCswapRunner(execFile) }
 }
 
-test('runs exactly cswap status --json and cswap list --json, without a shell', async () => {
+void test('runs exactly cswap status --json and cswap list --json, without a shell', async () => {
   const { calls, run } = recordingExecFile()
   assert.equal(await run('status'), '{"schemaVersion": 1}\n')
   assert.equal(await run('list'), '{"schemaVersion": 1}\n')
@@ -23,10 +22,9 @@ test('runs exactly cswap status --json and cswap list --json, without a shell', 
   ])
 })
 
-test('refuses every other command before anything runs', async () => {
+void test('refuses every other command before anything runs', async () => {
   const { calls, run } = recordingExecFile()
-  for (const query of ['switch', 'switch --to 1', 'status --json; cswap switch', 'add', 'constructor', '']) {
-    await assert.rejects(run(query as CswapQuery), /is not an allowed command/)
-  }
+  const refused = ['switch', 'switch --to 1', 'status --json; cswap switch', 'add', 'constructor', '']
+  await Promise.all(refused.map((query) => assert.rejects(run(query), /is not an allowed command/)))
   assert.deepEqual(calls, [])
 })

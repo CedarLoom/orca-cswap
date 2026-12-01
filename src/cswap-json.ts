@@ -52,8 +52,8 @@ function readPayload(text: string): JsonObject {
     fail('not JSON')
   }
   if (!isObject(payload)) fail('not a JSON object')
-  if (payload.schemaVersion !== SCHEMA_VERSION) fail(`schemaVersion ${String(payload.schemaVersion)}`)
-  if (isObject(payload.error)) fail(field(payload.error, 'message', isString, 'a string'))
+  if (payload['schemaVersion'] !== SCHEMA_VERSION) fail(`schemaVersion ${String(payload['schemaVersion'])}`)
+  if (isObject(payload['error'])) fail(field(payload['error'], 'message', isString, 'a string'))
   return payload
 }
 
@@ -63,17 +63,17 @@ function fiveHourPct(usageStatus: string, usage: unknown): number | null {
     return null
   }
   if (!isObject(usage)) fail('usage is not an object')
-  const window = usage.fiveHour
+  const window = usage['fiveHour']
   if (window === undefined) return null
   if (!isObject(window)) fail('usage.fiveHour is not an object')
-  const pct = window.pct
+  const pct = window['pct']
   if (pct === null) return null
   return isNumber(pct) && pct >= 0 ? pct : fail('usage.fiveHour.pct is not a number')
 }
 
 function readAccount(row: JsonObject, active: boolean): Account {
   const email = field(row, 'email', isString, 'a string')
-  const alias = row.alias === undefined ? '' : field(row, 'alias', isString, 'a string')
+  const alias = row['alias'] === undefined ? '' : field(row, 'alias', isString, 'a string')
   const usageStatus = field(row, 'usageStatus', isString, 'a string')
   return {
     number: field(row, 'number', isInteger, 'an integer'),
@@ -82,12 +82,12 @@ function readAccount(row: JsonObject, active: boolean): Account {
     organizationUuid: field(row, 'organizationUuid', isString, 'a string'),
     active,
     usageStatus,
-    fiveHourPct: fiveHourPct(usageStatus, row.usage)
+    fiveHourPct: fiveHourPct(usageStatus, row['usage'])
   }
 }
 
 export function parseStatus(text: string): ActiveAccount {
-  const active = readPayload(text).active
+  const active = readPayload(text)['active']
   if (active === null) return { kind: 'none' }
   if (!isObject(active)) fail('active is not an object')
   if (field(active, 'managed', isBoolean, 'a boolean')) {
@@ -97,7 +97,7 @@ export function parseStatus(text: string): ActiveAccount {
 }
 
 export function parseList(text: string): Account[] {
-  const accounts = readPayload(text).accounts
+  const accounts = readPayload(text)['accounts']
   if (!Array.isArray(accounts)) fail('accounts is not a list')
   return accounts.map((row: unknown) => {
     if (!isObject(row)) fail('an account is not an object')

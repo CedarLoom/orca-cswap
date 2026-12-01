@@ -4,8 +4,9 @@ The plugin is an Orca `worker-panel` plugin: `orca-plugin.json` is the manifest,
 
 ## Commands
 
-- `npm ci --ignore-scripts`: installs TypeScript.
-- `orca plugin types . && npx tsc -p .`: typecheck against the typings Orca writes to `.orca/types/` (ignored by Git).
+- `npm ci --ignore-scripts`: installs TypeScript, the Node.js typings and Oxlint.
+- `orca plugin types . && npm run typecheck`: typecheck each layer (`tsconfig.worker.json`, `tsconfig.panel.json`, `tsconfig.test.json`) against the typings Orca writes to `.orca/types/` (ignored by Git). A new source file joins the `files` list of its layer.
+- `npm run lint`: Oxlint with type-aware rules and the size limits in `.oxlintrc.json`; needs the typings above.
 - `orca plugin validate .`: the manifest as Orca loads it.
 - `orca plugin check .`: renders the panel once per scenario in `src/panel.check.ts`.
 - `orca plugin test .`: the panel and worker tests (`src/*.test.ts(x)`).

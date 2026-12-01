@@ -1,0 +1,8 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2022"],
+    "types": ["node", "orca", "orca-host", "orca-services", "orca-worker"]
+  },
+  "files": ["src/worker.ts", "src/cswap-command.ts", "src/cswap-json.ts", "src/usage-alert.ts", "src/protocol.ts"]
+}

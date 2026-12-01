@@ -69,7 +69,10 @@ jobs:
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       # The typings are generated into .orca/types (ignored by Git) for the Orca version above.
       - name: Typecheck
-        run: orca plugin types . && npx tsc -p .
+        run: orca plugin types . && npm run typecheck
+      # Oxlint with type-aware rules: reads the typings above.
+      - name: Lint
+        run: npm run lint
       - name: orca plugin validate
         run: orca plugin validate .
       - name: orca plugin check

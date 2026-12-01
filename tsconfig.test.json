@@ -1,0 +1,15 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2022"],
+    "types": ["node", "orca", "orca-host", "orca-services", "orca-worker", "orca-frame", "orca-testing"]
+  },
+  "files": [
+    "src/worker.test.ts",
+    "src/cswap-command.test.ts",
+    "src/cswap-json.test.ts",
+    "src/panel.test.tsx",
+    "src/panel.check.ts",
+    "src/cswap-fixtures.ts"
+  ]
+}

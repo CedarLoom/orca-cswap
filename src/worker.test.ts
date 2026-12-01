@@ -4,9 +4,11 @@ import type { CswapQuery } from './cswap-command'
 import { LIST, statusManaged } from './cswap-fixtures'
 import { createWorker } from './worker'
 
+async function idle(): Promise<void> {}
+
 /** A worker whose cswap answers from `output`; `poll()` runs one timer tick. */
 async function start(output: Record<CswapQuery, string>) {
-  let tick = async (): Promise<void> => {}
+  let tick = idle
   const worker = createWorker({
     run: async (query) => output[query],
     every: (_ms, task) => {
@@ -19,17 +21,32 @@ async function start(output: Record<CswapQuery, string>) {
   return { host, mounted, poll: () => tick() }
 }
 
+function isStatusUpdate(call: unknown): call is { text: string; tone: string } {
+  return (
+    typeof call === 'object' &&
+    call !== null &&
+    'text' in call &&
+    typeof call.text === 'string' &&
+    'tone' in call &&
+    typeof call.tone === 'string'
+  )
+}
+
 function statusBar(host: ReturnType<typeof mockHost>) {
-  const updates = host.callsOf('statusBar.update') as { text: string; tone: string }[]
-  const last = updates.at(-1)
-  return last && { text: last.text, tone: last.tone }
+  const last = host.callsOf('statusBar.update').at(-1)
+  return isStatusUpdate(last) ? { text: last.text, tone: last.tone } : undefined
+}
+
+function titleOf(call: unknown): string {
+  if (typeof call === 'object' && call !== null && 'title' in call && typeof call.title === 'string') return call.title
+  throw new Error('notifications.show was called without a title')
 }
 
 function notified(host: ReturnType<typeof mockHost>): string[] {
-  return (host.callsOf('notifications.show') as { title: string }[]).map((call) => call.title)
+  return host.callsOf('notifications.show').map(titleOf)
 }
 
-test('shows the active account and its 5-hour usage in the status bar', async () => {
+void test('shows the active account and its 5-hour usage in the status bar', async () => {
   const output = { status: statusManaged(42), list: LIST }
   const { host, mounted, poll } = await start(output)
   assert.deepEqual(statusBar(host), { text: 'work: 5h 42%', tone: 'neutral' })
@@ -41,16 +58,21 @@ test('shows the active account and its 5-hour usage in the status bar', async ()
   await mounted.deactivate()
 })
 
-test('notifies once per crossing of the threshold, not on every refresh', async () => {
+void test('notifies once per crossing of the threshold, not on every refresh', async () => {
   const output = { status: statusManaged(42), list: LIST }
   const { host, mounted, poll } = await start(output)
-  for (const pct of [85, 90, 50, 81, 81]) {
-    output.status = statusManaged(pct)
+  // One tick at a time: each reads the alert state the previous one stored.
+  const pollWith = async (status: string): Promise<void> => {
+    output.status = status
     await poll()
   }
+  await pollWith(statusManaged(85))
+  await pollWith(statusManaged(90))
+  await pollWith(statusManaged(50))
+  await pollWith(statusManaged(81))
+  await pollWith(statusManaged(81))
   // `cswap move` put another account in the same slot: its crossing is its own.
-  output.status = statusManaged(88).replace('work@example.com', 'team@example.com')
-  await poll()
+  await pollWith(statusManaged(88).replace('work@example.com', 'team@example.com'))
   assert.deepEqual(notified(host), ['Claude usage at 85%', 'Claude usage at 81%', 'Claude usage at 88%'])
   assert.deepEqual(host.data().storage, {
     'alert:work@example.com:00000000-0000-4000-8000-000000000002': true,
@@ -59,7 +81,7 @@ test('notifies once per crossing of the threshold, not on every refresh', async 
   await mounted.deactivate()
 })
 
-test('shows an error instead of stale data when the shape is unknown', async () => {
+void test('shows an error instead of stale data when the shape is unknown', async () => {
   const output = { status: statusManaged(42), list: LIST }
   const { host, mounted, poll } = await start(output)
   output.status = '{"schemaVersion": 2, "active": {"email": "work@example.com"}}'
@@ -73,7 +95,7 @@ test('shows an error instead of stale data when the shape is unknown', async () 
   await mounted.deactivate()
 })
 
-test('answers the panel with the accounts cswap lists', async () => {
+void test('answers the panel with the accounts cswap lists', async () => {
   const { mounted } = await start({ status: statusManaged(42), list: LIST })
   assert.deepEqual(await mounted.request('cswap.accounts'), {
     ok: true,

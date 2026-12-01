@@ -11,7 +11,7 @@ const ACCOUNTS: AccountsAnswer = {
   ]
 }
 
-test('lists the accounts and replaces them with the error a refresh reports', async () => {
+void test('lists the accounts and replaces them with the error a refresh reports', async () => {
   let answer: AccountsAnswer = ACCOUNTS
   const host = mockHost({ requests: { 'cswap.accounts': () => answer } })
   const view = await mount(panel, { host })

@@ -1,6 +1,8 @@
 {
-  "extends": "./.orca/types/tsconfig.json",
-  "include": [
-    "src"
+  "files": [],
+  "references": [
+    { "path": "./tsconfig.worker.json" },
+    { "path": "./tsconfig.panel.json" },
+    { "path": "./tsconfig.test.json" }
   ]
 }
