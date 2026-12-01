@@ -10,6 +10,7 @@ The plugin is an Orca `worker-panel` plugin: `orca-plugin.json` is the manifest,
 - `orca plugin check .`: renders the panel once per scenario in `src/panel.check.ts`.
 - `orca plugin test .`: the panel and worker tests (`src/*.test.ts(x)`).
 - `orca plugin dev load .`: loads this folder into Orca as a development plugin.
+- `node scripts/listing-images.mjs`: regenerates the cover and screenshots in `assets/` from shots of the `src/panel.check.ts` scenarios; it needs Orca's window hidden or minimized and `rsvg-convert` (librsvg).
 
 CI runs these, actionlint, `reuse lint` and zizmor in the `checks` job of `.github/workflows/checks.yml`.
 
