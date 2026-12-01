@@ -17,7 +17,7 @@ npm ci --ignore-scripts
 orca plugin dev load .
 ```
 
-`orca plugin dev load .` loads this folder into Orca as a development plugin. [AGENTS.md](AGENTS.md) lists the checks a change passes.
+`orca plugin dev load .` loads this folder into Orca as a development plugin. [AGENTS.md](https://github.com/CedarLoom/orca-cswap/blob/main/AGENTS.md) lists the checks a change passes.
 
 ## Issues
 
@@ -25,4 +25,4 @@ Work is tracked in the [issues](https://github.com/CedarLoom/orca-cswap/issues) 
 
 ## License
 
-MIT, see [LICENSE](LICENSE).
+MIT, see [LICENSE](https://github.com/CedarLoom/orca-cswap/blob/main/LICENSE).
