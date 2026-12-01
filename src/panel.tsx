@@ -1,54 +1,88 @@
-// No build step: Orca strips the types and compiles the JSX when the panel loads.
+// Lists the accounts `cswap list --json` reports; read only. Orca compiles the JSX when the panel loads.
 import {
   atom,
-  Badge,
   Button,
+  Callout,
+  EmptyState,
   Heading,
   plugin,
   read,
   Row,
   set,
+  Spinner,
   Stack,
-  Text,
-  update,
-  type PanelContext
+  Table,
+  type TableRow
 } from 'orca'
+import type { Account } from './cswap-json'
+import type { AccountsAnswer } from './protocol'
 
-/** What the worker last reported; null until it answers. */
-const total = atom<number | null>(null)
-/** A keyed atom: `persist: 'plugin'` keeps it across panel runs. */
-const step = atom('step', 1, { persist: 'plugin' })
+/** The worker's last answer; null while it loads. */
+const answer = atom<AccountsAnswer | null>(null)
 
-async function add(): Promise<void> {
-  // Typed by src/protocol.ts; starts the worker if it is not running.
-  const answer = await plugin.request('counter.add', { by: read(step) })
-  set(total, answer.total)
+async function load(): Promise<void> {
+  set(answer, null)
+  try {
+    set(answer, await plugin.request('cswap.accounts'))
+  } catch (error) {
+    set(answer, { ok: false, error: error instanceof Error ? error.message : String(error) })
+  }
 }
 
-/** Runs once before the first render; what it pushes to `subscriptions` ends with the panel. */
-export function setup(ctx: PanelContext): void {
-  ctx.subscriptions.push(plugin.on('counter.changed', (payload) => set(total, payload.total)))
-  void plugin.request('counter.get').then((answer) => set(total, answer.total))
+export function setup(): void {
+  void load()
+}
+
+const COLUMNS = [
+  { key: 'number', label: '#', width: 'xs' },
+  { key: 'account', label: 'Account' },
+  { key: 'usage', label: '5h usage', align: 'end', width: 'sm' },
+  { key: 'active', label: 'Active', width: 'xs' }
+] as const
+
+function usageCell(account: Account): string {
+  if (account.fiveHourPct !== null) return `${Math.round(account.fiveHourPct)}%`
+  return account.usageStatus === 'ok' ? '-' : account.usageStatus.replaceAll('_', ' ')
+}
+
+function toRow(account: Account): TableRow {
+  return {
+    key: String(account.number),
+    cells: {
+      number: account.number,
+      account: account.name,
+      usage: usageCell(account),
+      active: account.active ? 'Active' : ''
+    }
+  }
+}
+
+function Body() {
+  const current = read(answer)
+  if (current === null) return <Spinner label="Loading accounts" />
+  if (!current.ok) {
+    return (
+      <Callout tone="danger" title="cswap could not list the accounts">
+        {current.error}
+      </Callout>
+    )
+  }
+  if (current.accounts.length === 0) {
+    return <EmptyState title="No accounts" description="cswap manages no Claude accounts yet." />
+  }
+  return <Table label="Claude accounts" columns={COLUMNS} rows={current.accounts.map(toRow)} />
 }
 
 export default function Panel() {
-  const value = read(total)
-  const by = read(step)
   return (
     <Stack gap="md">
       <Row justify="between">
-        <Heading>Counter</Heading>
-        <Badge tone="accent">{value === null ? '-' : value}</Badge>
-      </Row>
-      <Row gap="xs">
-        <Button onPress={add}>Add {by}</Button>
-        <Button variant="ghost" onPress={() => update(step, (n) => (n === 1 ? 10 : 1))}>
-          Step {by === 1 ? 10 : 1}
+        <Heading>Claude accounts</Heading>
+        <Button variant="ghost" onPress={load}>
+          Refresh
         </Button>
       </Row>
-      <Text muted size="xs">
-        src/worker.ts keeps the total in storage. Edit either file and save: Orca reloads it.
-      </Text>
+      <Body />
     </Stack>
   )
 }
