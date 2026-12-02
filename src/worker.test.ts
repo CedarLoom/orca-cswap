@@ -1,7 +1,7 @@
 // Runs the worker's activate(orca) over a mock host, with recorded cswap output in place of cswap.
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import type { CswapQuery } from './cswap-command'
-import { autoSwitchConfig, LIST, NOW, statusManaged } from './cswap-fixtures'
+import { autoSwitchConfig, LIST, NOW, STATUS_EXPIRED, statusManaged } from './cswap-fixtures'
 import { createWorker } from './worker'
 
 async function idle(): Promise<void> {}
@@ -42,6 +42,13 @@ function isStatusUpdate(call: unknown): call is { text: string; tone: string } {
 function statusBar(host: ReturnType<typeof mockHost>) {
   const last = host.callsOf('statusBar.update').at(-1)
   return isStatusUpdate(last) ? { text: last.text, tone: last.tone } : undefined
+}
+
+/** The icon and the first tooltip line of the last status bar update. */
+function statusWarning(host: ReturnType<typeof mockHost>) {
+  const last: unknown = host.callsOf('statusBar.update').at(-1)
+  if (typeof last !== 'object' || last === null || !('icon' in last) || !('tooltip' in last) || typeof last.tooltip !== 'string') return undefined
+  return { icon: last.icon, firstLine: last.tooltip.split('\n')[0] }
 }
 
 function titleOf(call: unknown): string {
@@ -163,6 +170,7 @@ void test('warns in the status bar and notifies once when an account that is not
   const { host, mounted, poll } = await start(output)
   await poll()
   assert.deepEqual(statusBar(host), { text: 'Sign in #1 | work: 5h 42%, Week 31%, Fable 18%', tone: 'warning' })
+  assert.deepEqual(statusWarning(host), { icon: 'warning', firstLine: 'Sign-in needed for personal@example.com: run cswap login 1' })
 
   output.list = renewed
   await poll()
@@ -172,6 +180,23 @@ void test('warns in the status bar and notifies once when an account that is not
   await poll()
   assert.deepEqual(mounted.refusals, [])
   assert.deepEqual(notified(host), ['Sign in again to personal@example.com', 'Sign in again to personal@example.com'])
+  await mounted.deactivate()
+})
+
+void test('still warns for an active account cswap status reports as needing a new sign-in when cswap list fails', async () => {
+  const output = { status: STATUS_EXPIRED.replace('"token_expired"', '"relogin_required"'), list: 'Usage: cswap [-h]', config: CONFIG }
+  const { host, mounted } = await start(output)
+  assert.deepEqual(statusBar(host), { text: 'Sign in #1 | personal@example.com: 5h -, Week -', tone: 'warning' })
+  assert.deepEqual(statusWarning(host), { icon: 'warning', firstLine: 'Sign-in needed for personal@example.com: run cswap login 1' })
+  await mounted.deactivate()
+})
+
+void test('neither warns nor notifies for an account that is disabled and not active', async () => {
+  // Account 1 of LIST: not active, login expired, now held out of rotation.
+  const output = { status: statusManaged(42), list: LIST.replace('"number": 1,', '"number": 1, "disabled": true,'), config: CONFIG }
+  const { host, mounted } = await start(output)
+  assert.deepEqual(statusBar(host), { text: 'work: 5h 42%, Week 31%, Fable 18%', tone: 'neutral' })
+  assert.deepEqual(notified(host), [])
   await mounted.deactivate()
 })
 
