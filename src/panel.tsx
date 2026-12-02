@@ -61,7 +61,8 @@ function Gauge({ window, threshold }: { window: NamedWindow; threshold: number }
           {percentText(pct)}
         </Text>
       </Row>
-      <Progress label={window.title} labelHidden value={pct ?? 0} />
+      {/* No bar without a reading: an empty bar would read as 0% used. */}
+      {pct === null ? null : <Progress label={window.title} labelHidden value={pct} />}
       <Text muted size="xs" truncate>
         {countdown === null ? '-' : `in ${countdown}`}
       </Text>

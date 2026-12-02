@@ -11,10 +11,10 @@ void test('draws a gauge per usage window of each account and replaces them with
   let answer: AccountsAnswer = ACCOUNTS
   const host = mockHost({ requests: { 'cswap.accounts': () => answer } })
   const view = await mount(panel, { host })
-  // Accounts 1 and 2 have the 5-hour, weekly and Fable windows; account 3's scoped entry without a name is left out.
+  // A bar per window with a reading: none for account 1 (no usage) or account 3's week (unreadable); account 3's Fable is a real 0.
   assert.deepEqual(
     view.findAll({ type: 'Progress' }).map((gauge) => `${gauge.label ?? ''} ${String(gauge.props['value'])}`),
-    ['Session, 5 hours 0', 'Week, all models 0', 'Session, 5 hours 42', 'Week, all models 61', 'Week, Fable 92', 'Session, 5 hours 12', 'Week, all models 0', 'Week, Fable 0']
+    ['Session, 5 hours 42', 'Week, all models 61', 'Week, Fable 92', 'Session, 5 hours 12', 'Week, Fable 0']
   )
   assert.ok(view.find({ type: 'Code', text: 'cswap login 1' }))
   assert.equal(view.findAll({ type: 'Code' }).length, 1)
