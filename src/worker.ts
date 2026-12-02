@@ -99,8 +99,9 @@ async function refreshStatus(orca: OrcaWorkerApi, { run, now }: WorkerDeps): Pro
 
 async function listAccounts(orca: OrcaWorkerApi, { run, now }: WorkerDeps): Promise<AccountsAnswer> {
   try {
+    const list = await run('list')
     const fetchedAt = now()
-    const accounts = parseList(await run('list'), fetchedAt)
+    const accounts = parseList(list, fetchedAt)
     return { ok: true, accounts, threshold: await readThreshold(orca), fetchedAt }
   } catch (error) {
     return { ok: false, error: message(error) }
