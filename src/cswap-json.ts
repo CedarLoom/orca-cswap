@@ -1,8 +1,28 @@
-// Reads the schema-v1 JSON of `cswap status --json` and `cswap list --json`. Any other shape throws,
-// so callers show an error instead of stale data.
+// Reads the schema-v1 JSON of `cswap status --json` and `cswap list --json`. A broken envelope or
+// account row throws, so callers show an error instead of stale data; a missing or unknown field of
+// a usage window, the plan or the login expiry reads as unknown.
 
 /** cswap bumps `schemaVersion` only on a breaking change to a payload. */
 const SCHEMA_VERSION = 1
+
+/** One usage window; null where cswap gives no value or one of another type. */
+export type UsageWindow = {
+  /** Percent of the window spent. */
+  pct: number | null
+  /** cswap's time left to the reset, such as `3d 14h`. */
+  countdown: string | null
+  /** cswap's reset time, such as `Sat 08:00`. */
+  clock: string | null
+  /** Weekly windows: whether usage runs ahead of an even spread over the week. */
+  aheadOfPace: boolean | null
+  /** Weekly windows: the ISO-8601 time the window runs out at the current pace. */
+  projectedExhaustionAt: string | null
+  /** Weekly windows: whether the current pace lasts until the reset. */
+  willLastToReset: boolean | null
+}
+
+/** The weekly window of one model group, such as `Fable`. */
+export type ScopedWindow = UsageWindow & { name: string }
 
 export type Account = {
   number: number
@@ -12,10 +32,16 @@ export type Account = {
   /** Empty for a personal account; with `email`, what identifies the account (`number` is a slot `cswap move` changes). */
   organizationUuid: string
   active: boolean
-  /** `ok` when `fiveHourPct` comes from a fresh reading; otherwise why there is none (`token_expired`, ...). */
+  /** `ok` when the usage comes from a fresh reading; otherwise why there is none (`token_expired`, ...). */
   usageStatus: string
-  /** Percent of the 5-hour window spent; null when cswap has no figure. */
-  fiveHourPct: number | null
+  fiveHour: UsageWindow
+  /** The weekly window of all models. */
+  sevenDay: UsageWindow
+  scoped: ScopedWindow[]
+  /** The subscription plan, such as `Max 5x`. */
+  plan: string | null
+  /** The stored login needs `cswap login`: cswap says so, or its `loginExpiresAt` has passed. */
+  loginExpired: boolean
 }
 
 export type ActiveAccount =
@@ -36,6 +62,10 @@ function fail(what: string): never {
 function field<T>(object: JsonObject, key: string, check: (value: unknown) => value is T, what: string): T {
   const value = object[key]
   return check(value) ? value : fail(`${key} is not ${what}`)
+}
+
+function optional<T>(value: unknown, check: (value: unknown) => value is T): T | null {
+  return check(value) ? value : null
 }
 
 const isString = (value: unknown): value is string => typeof value === 'string'
@@ -71,10 +101,43 @@ function fiveHourPct(usageStatus: string, usage: unknown): number | null {
   return isNumber(pct) && pct >= 0 ? pct : fail('usage.fiveHour.pct is not a number')
 }
 
-function readAccount(row: JsonObject, active: boolean): Account {
+function readWindow(value: unknown): UsageWindow {
+  const window = isObject(value) ? value : {}
+  const pct = window['pct']
+  return {
+    pct: isNumber(pct) && pct >= 0 ? pct : null,
+    countdown: optional(window['countdown'], isString),
+    clock: optional(window['clock'], isString),
+    aheadOfPace: optional(window['aheadOfPace'], isBoolean),
+    projectedExhaustionAt: optional(window['projectedExhaustionAt'], isString),
+    willLastToReset: optional(window['willLastToReset'], isBoolean)
+  }
+}
+
+/** Every scoped window that has a name, in cswap's order. */
+function readScoped(value: unknown): ScopedWindow[] {
+  if (!Array.isArray(value)) return []
+  return value.flatMap((entry: unknown) => {
+    if (!isObject(entry)) return []
+    const name = entry['name']
+    return isString(name) && name !== '' ? [{ ...readWindow(entry), name }] : []
+  })
+}
+
+function readPlan(value: unknown): string | null {
+  return isObject(value) ? optional(value['label'], isString) : null
+}
+
+function isLoginExpired(row: JsonObject, usageStatus: string, now: number): boolean {
+  const expiresAt = row['loginExpiresAt']
+  return usageStatus === 'relogin_required' || (isString(expiresAt) && Date.parse(expiresAt) <= now)
+}
+
+function readAccount(row: JsonObject, active: boolean, now: number): Account {
   const email = field(row, 'email', isString, 'a string')
   const alias = row['alias'] === undefined ? '' : field(row, 'alias', isString, 'a string')
   const usageStatus = field(row, 'usageStatus', isString, 'a string')
+  const usage = isObject(row['usage']) ? row['usage'] : {}
   return {
     number: field(row, 'number', isInteger, 'an integer'),
     name: alias || email,
@@ -82,25 +145,31 @@ function readAccount(row: JsonObject, active: boolean): Account {
     organizationUuid: field(row, 'organizationUuid', isString, 'a string'),
     active,
     usageStatus,
-    fiveHourPct: fiveHourPct(usageStatus, row['usage'])
+    fiveHour: { ...readWindow(usage['fiveHour']), pct: fiveHourPct(usageStatus, row['usage']) },
+    sevenDay: readWindow(usage['sevenDay']),
+    scoped: readScoped(usage['scoped']),
+    plan: readPlan(row['plan']),
+    loginExpired: isLoginExpired(row, usageStatus, now)
   }
 }
 
-export function parseStatus(text: string): ActiveAccount {
+/** `now`: milliseconds since the epoch, to tell whether the login has expired. */
+export function parseStatus(text: string, now: number): ActiveAccount {
   const active = readPayload(text)['active']
   if (active === null) return { kind: 'none' }
   if (!isObject(active)) fail('active is not an object')
   if (field(active, 'managed', isBoolean, 'a boolean')) {
-    return { kind: 'managed', account: readAccount(active, true) }
+    return { kind: 'managed', account: readAccount(active, true, now) }
   }
   return { kind: 'unmanaged', email: field(active, 'email', isString, 'a string') }
 }
 
-export function parseList(text: string): Account[] {
+/** `now`: milliseconds since the epoch, to tell whether a login has expired. */
+export function parseList(text: string, now: number): Account[] {
   const accounts = readPayload(text)['accounts']
   if (!Array.isArray(accounts)) fail('accounts is not a list')
   return accounts.map((row: unknown) => {
     if (!isObject(row)) fail('an account is not an object')
-    return readAccount(row, field(row, 'active', isBoolean, 'a boolean'))
+    return readAccount(row, field(row, 'active', isBoolean, 'a boolean'), now)
   })
 }

@@ -3,9 +3,10 @@
 import { execFile } from 'node:child_process'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { createCswapRunner, type RunCswap } from './cswap-command'
-import { parseList, parseStatus, type ActiveAccount } from './cswap-json'
+import { parseList, parseStatus, type Account, type ActiveAccount } from './cswap-json'
 import type { AccountsAnswer } from './protocol'
 import { nextAlert } from './usage-alert'
+import { highestPct, paceText, percentText, resetText, toneOf, windowsOf, type NamedWindow } from './usage-windows'
 
 const STATUS_ITEM = 'cswap-usage'
 const THRESHOLD_SETTING = 'usageThreshold'
@@ -15,20 +16,30 @@ export type WorkerDeps = {
   run: RunCswap
   /** Calls `task` every `ms` until the returned function stops it. */
   every: (ms: number, task: () => Promise<void>) => () => void
+  /** Milliseconds since the epoch. */
+  now: () => number
 }
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-function percent(pct: number): string {
-  return `${Math.round(pct)}%`
-}
-
 async function readThreshold(orca: OrcaWorkerApi): Promise<number> {
   const value = await orca.settings.get(THRESHOLD_SETTING)
   if (typeof value !== 'number') throw new Error(`The ${THRESHOLD_SETTING} setting is not a number`)
   return value
+}
+
+function windowLine(window: NamedWindow): string {
+  const pace = paceText(window.usage, undefined)
+  return `${window.title}: ${percentText(window.usage.pct)}. ${resetText(window.usage)}${pace === null ? '' : `. ${pace}`}`
+}
+
+function statusTooltip(account: Account, windows: readonly NamedWindow[]): string {
+  const plan = account.plan === null ? '' : ` (${account.plan})`
+  const login = account.loginExpired ? [`Login expired: run cswap login ${account.number}`] : []
+  const usage = account.usageStatus === 'ok' ? [] : [`No usage reading: ${account.usageStatus.replaceAll('_', ' ')}`]
+  return [`Active Claude account ${account.name}${plan}`, ...login, ...usage, ...windows.map(windowLine)].join('\n')
 }
 
 async function showStatus(orca: OrcaWorkerApi, active: ActiveAccount, threshold: number): Promise<void> {
@@ -40,40 +51,43 @@ async function showStatus(orca: OrcaWorkerApi, active: ActiveAccount, threshold:
     await orca.host.call('statusBar.update', { id: STATUS_ITEM, text: active.email, tone: 'neutral', tooltip: 'Active Claude account, not managed by cswap' })
     return
   }
-  const { name, fiveHourPct, usageStatus } = active.account
-  if (fiveHourPct === null) {
-    await orca.host.call('statusBar.update', { id: STATUS_ITEM, text: `${name}: 5h -`, tone: 'neutral', tooltip: `5-hour usage unknown (${usageStatus})` })
-    return
-  }
+  const windows = windowsOf(active.account)
+  const figures = windows.map((window) => `${window.short} ${percentText(window.usage.pct)}`).join(', ')
   await orca.host.call('statusBar.update', {
     id: STATUS_ITEM,
-    text: `${name}: 5h ${percent(fiveHourPct)}`,
-    tone: fiveHourPct >= threshold ? 'warning' : 'neutral',
-    tooltip: `Active Claude account, ${percent(fiveHourPct)} of its 5-hour usage spent`
+    text: `${active.account.name}: ${figures}`,
+    tone: toneOf(highestPct(windows), threshold),
+    tooltip: statusTooltip(active.account, windows)
   })
 }
 
-async function alertOnCrossing(orca: OrcaWorkerApi, active: ActiveAccount, threshold: number): Promise<void> {
-  if (active.kind !== 'managed' || active.account.fiveHourPct === null) return
-  const { email, organizationUuid, name, fiveHourPct } = active.account
-  const key = `alert:${email}:${organizationUuid}`
+async function alertWindow(orca: OrcaWorkerApi, account: Account, window: NamedWindow, threshold: number): Promise<void> {
+  const pct = window.usage.pct
+  if (pct === null) return
+  const key = `alert:${account.email}:${account.organizationUuid}:${window.id}`
   const wasAbove = (await orca.storage.get(key)) === true
-  const { above, notify } = nextAlert(wasAbove, fiveHourPct, threshold)
+  const { above, notify } = nextAlert(wasAbove, pct, threshold)
   if (notify) {
     await orca.host.call('notifications.show', {
-      title: `Claude usage at ${percent(fiveHourPct)}`,
-      body: `${name} has spent ${percent(fiveHourPct)} of its 5-hour usage (alert at ${percent(threshold)}).`
+      title: `Claude usage at ${percentText(pct)}: ${window.title}`,
+      body: `${account.name} has spent ${percentText(pct)} of its ${window.title} usage (alert at ${percentText(threshold)}).`
     })
   }
   // Written after the notification, so a failed one is tried again on the next poll.
   if (above !== wasAbove) await orca.storage.set(key, above)
 }
 
-async function refreshStatus(orca: OrcaWorkerApi, run: RunCswap): Promise<void> {
+async function alertOnCrossing(orca: OrcaWorkerApi, active: ActiveAccount, threshold: number): Promise<void> {
+  if (active.kind !== 'managed') return
+  const { account } = active
+  await Promise.all(windowsOf(account).map((window) => alertWindow(orca, account, window, threshold)))
+}
+
+async function refreshStatus(orca: OrcaWorkerApi, { run, now }: WorkerDeps): Promise<void> {
   let active: ActiveAccount
   let threshold: number
   try {
-    active = parseStatus(await run('status'))
+    active = parseStatus(await run('status'), now())
     threshold = await readThreshold(orca)
   } catch (error) {
     await orca.host.call('statusBar.update', { id: STATUS_ITEM, text: 'cswap: error', tone: 'danger', tooltip: message(error) })
@@ -83,22 +97,25 @@ async function refreshStatus(orca: OrcaWorkerApi, run: RunCswap): Promise<void> 
   await alertOnCrossing(orca, active, threshold)
 }
 
-async function listAccounts(run: RunCswap): Promise<AccountsAnswer> {
+async function listAccounts(orca: OrcaWorkerApi, { run, now }: WorkerDeps): Promise<AccountsAnswer> {
   try {
-    return { ok: true, accounts: parseList(await run('list')) }
+    const list = await run('list')
+    const fetchedAt = now()
+    const accounts = parseList(list, fetchedAt)
+    return { ok: true, accounts, threshold: await readThreshold(orca), fetchedAt }
   } catch (error) {
     return { ok: false, error: message(error) }
   }
 }
 
-export function createWorker({ run, every }: WorkerDeps) {
+export function createWorker(deps: WorkerDeps) {
   let stop: (() => void) | undefined
   return {
     activate: async (orca: OrcaWorkerApi): Promise<void> => {
-      orca.panels.handle('cswap.accounts', () => listAccounts(run))
+      orca.panels.handle('cswap.accounts', () => listAccounts(orca, deps))
       const poll = (): Promise<void> =>
-        refreshStatus(orca, run).catch((error: unknown) => orca.log(`Status refresh failed: ${message(error)}`))
-      stop = every(POLL_MS, poll)
+        refreshStatus(orca, deps).catch((error: unknown) => orca.log(`Status refresh failed: ${message(error)}`))
+      stop = deps.every(POLL_MS, poll)
       await poll()
     },
     deactivate: (): void => {
@@ -112,7 +129,8 @@ const worker = createWorker({
   every: (ms, task) => {
     const timer = setInterval(() => void task(), ms)
     return () => clearInterval(timer)
-  }
+  },
+  now: () => Date.now()
 })
 
 export default worker.activate

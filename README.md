@@ -14,9 +14,9 @@ It needs [claude-swap](https://github.com/realiti4/claude-swap) on the `PATH` Or
 
 ## What it shows
 
-- **Status bar**: the active account (its alias, else its e-mail address) and the share of its 5-hour usage spent, from `cswap status --json` once a minute.
-- **Panel**: every account `cswap list --json` reports, with its 5-hour usage and which one is active. Refresh reads it again.
-- **Alert**: the setting "5-hour usage alert (%)" (default 80) sends one desktop notification when the active account's usage reaches it, and another only after usage has dropped below it and crosses it again.
+- **Status bar**: the active account (its alias, else its e-mail address) and the share spent of each usage window (5 hours, the week of all models, and the week of each model group cswap reports, such as Fable), from `cswap status --json` once a minute. Its tone follows the highest window; its tooltip lists every window with its reset and pace.
+- **Panel**: one card per account `cswap list --json` reports, with its plan, a gauge per usage window (percent, bar, time to reset, and a tooltip with the reset time and pace), the active account highlighted, and the `cswap login N` command when a login has expired. Refresh reads it again.
+- **Alert**: the setting "Usage alert (%)" (default 80) sends one desktop notification when a window of the active account reaches it, and another for that window only after its usage has dropped below it and crosses it again. Gauges turn amber at the setting and red at 95%.
 
 The plugin only reads: its worker runs `cswap status --json` and `cswap list --json`, without a shell, and nothing else. It never switches accounts. Both commands may ask Anthropic's usage API for a fresh reading when cswap's stored one is out of date. Output in any shape other than cswap's `schemaVersion` 1 shows as an error, not as old data.
 
