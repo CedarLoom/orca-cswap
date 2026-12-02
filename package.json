@@ -7,7 +7,7 @@
     "lint": "oxlint"
   },
   "devDependencies": {
-    "@types/node": "26.6.11",
+    "@types/node": "22.20.7",
     "oxlint": "1.95.0",
     "oxlint-tsgolint": "7.0.2009",
     "typescript": "7.0.2"
