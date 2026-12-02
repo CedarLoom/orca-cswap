@@ -1,7 +1,7 @@
 // Runs the worker's activate(orca) over a mock host, with recorded cswap output in place of cswap.
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import type { CswapQuery } from './cswap-command'
-import { LIST, NOW, statusManaged } from './cswap-fixtures'
+import { autoSwitchConfig, LIST, NOW, statusManaged } from './cswap-fixtures'
 import { createWorker } from './worker'
 
 async function idle(): Promise<void> {}
@@ -9,8 +9,11 @@ async function idle(): Promise<void> {}
 /** `cswap list --json` with no accounts, for the tests that are not about the list. */
 const NO_ACCOUNTS = '{"schemaVersion": 1, "activeAccountNumber": null, "accounts": []}'
 
-/** A worker whose cswap answers from `output`; `poll()` runs one timer tick. */
-async function start(output: Record<CswapQuery, string>) {
+/** cswap's defaults: auto-switch at 90% of 5 hours and 95% of a week. */
+const CONFIG = autoSwitchConfig(90, 95)
+
+/** A worker whose cswap answers from `output`; `poll()` runs one timer tick. `usageThreshold`: the setting, unset when null. */
+async function start(output: Record<CswapQuery, string>, usageThreshold: number | null = 80) {
   let tick = idle
   const worker = createWorker({
     run: async (query) => output[query],
@@ -20,7 +23,7 @@ async function start(output: Record<CswapQuery, string>) {
     },
     now: () => NOW
   })
-  const host = mockHost({ settings: { usageThreshold: 80 } })
+  const host = mockHost({ settings: usageThreshold === null ? {} : { usageThreshold } })
   const mounted = await mountWorker({ default: worker.activate, deactivate: worker.deactivate }, { host })
   return { host, mounted, poll: () => tick() }
 }
@@ -51,7 +54,7 @@ function notified(host: ReturnType<typeof mockHost>): string[] {
 }
 
 void test('shows the active account and every usage window in the status bar, toned by the highest', async () => {
-  const output = { status: statusManaged(42), list: NO_ACCOUNTS }
+  const output = { status: statusManaged(42), list: NO_ACCOUNTS, config: CONFIG }
   const { host, mounted, poll } = await start(output)
   assert.deepEqual(statusBar(host), { text: 'work: 5h 42%, Week 31%, Fable 18%', tone: 'neutral' })
 
@@ -67,7 +70,8 @@ void test('shows the active account and every usage window in the status bar, to
 })
 
 void test('notifies once per crossing of the threshold in each window, not on every refresh', async () => {
-  const output = { status: statusManaged(42), list: NO_ACCOUNTS }
+  // The setting puts the 5-hour alert at 80, cswap's weekly line puts the weekly ones at 80.
+  const output = { status: statusManaged(42), list: NO_ACCOUNTS, config: autoSwitchConfig(90, 80) }
   const { host, mounted, poll } = await start(output)
   // One tick at a time: each reads the alert state the previous one stored.
   const pollWith = async (status: string): Promise<void> => {
@@ -88,9 +92,9 @@ void test('notifies once per crossing of the threshold in each window, not on ev
   assert.deepEqual(notified(host), [
     'Claude usage at 85%: Session, 5 hours',
     'Claude usage at 81%: Session, 5 hours',
-    'Claude usage at 80%: Week, all models',
-    'Claude usage at 85%: Week, Fable',
-    'Claude usage at 81%: Week, Fable',
+    'Auto-switch did not switch: Week, all models at 80%',
+    'Auto-switch did not switch: Week, Fable at 85%',
+    'Auto-switch did not switch: Week, Fable at 81%',
     'Claude usage at 88%: Session, 5 hours'
   ])
   assert.deepEqual(host.data().storage, {
@@ -102,10 +106,60 @@ void test('notifies once per crossing of the threshold in each window, not on ev
   await mounted.deactivate()
 })
 
+/** The notification titles after one poll per entry of `statuses`, with cswap's settings from `config`. */
+async function alertsAfter(config: string, usageThreshold: number | null, statuses: string[]): Promise<string[]> {
+  const output = { status: statusManaged(0, 0, 0), list: NO_ACCOUNTS, config }
+  const { host, mounted, poll } = await start(output, usageThreshold)
+  // One tick at a time: each reads the alert state the previous one stored.
+  await statuses.reduce(async (previous, status) => {
+    await previous
+    output.status = status
+    await poll()
+  }, Promise.resolve())
+  await mounted.deactivate()
+  return notified(host)
+}
+
+void test('alerts once, naming auto-switch, when the active account passes cswap 5-hour line plus 5', async () => {
+  const alerts = await alertsAfter(CONFIG, null, [statusManaged(85), statusManaged(94), statusManaged(96), statusManaged(97)])
+  assert.deepEqual(alerts, ['Auto-switch did not switch: Session, 5 hours at 96%'])
+})
+
+void test('caps the derived 5-hour alert at 100', async () => {
+  const alerts = await alertsAfter(autoSwitchConfig(98, 95), null, [statusManaged(99.4), statusManaged(100)])
+  assert.deepEqual(alerts, ['Auto-switch did not switch: Session, 5 hours at 100%'])
+})
+
+void test('alerts once when the weekly usage reaches cswap weekly line', async () => {
+  const alerts = await alertsAfter(CONFIG, null, [statusManaged(42, 94), statusManaged(42, 95), statusManaged(42, 96)])
+  assert.deepEqual(alerts, ['Auto-switch did not switch: Week, all models at 95%'])
+})
+
+void test('falls back to 95 when cswap settings cannot be read', async () => {
+  const alerts = await alertsAfter('Usage: cswap [-h]', null, [statusManaged(94), statusManaged(95)])
+  assert.deepEqual(alerts, ['Auto-switch did not switch: Session, 5 hours at 95%'])
+})
+
+void test('keeps the last auto-switch lines read when one read of cswap settings fails', async () => {
+  const output = { status: statusManaged(42, 85), list: NO_ACCOUNTS, config: autoSwitchConfig(90, 80) }
+  const { host, mounted, poll } = await start(output, null)
+  output.config = 'Usage: cswap [-h]'
+  await poll()
+  output.config = autoSwitchConfig(90, 80)
+  await poll()
+  assert.deepEqual(notified(host), ['Auto-switch did not switch: Week, all models at 85%'])
+  await mounted.deactivate()
+})
+
+void test('alerts at the usageThreshold setting instead when it is set', async () => {
+  const alerts = await alertsAfter(CONFIG, 80, [statusManaged(79), statusManaged(85)])
+  assert.deepEqual(alerts, ['Claude usage at 85%: Session, 5 hours'])
+})
+
 void test('warns in the status bar and notifies once when an account that is not active needs a new sign-in', async () => {
   // Account 1 of LIST is not active and its login expired before NOW.
   const renewed = LIST.replace('"loginExpiresAt": "2026-11-30T09:00:00Z"', '"loginExpiresAt": "2027-01-15T09:00:00Z"')
-  const output = { status: statusManaged(42), list: LIST }
+  const output = { status: statusManaged(42), list: LIST, config: CONFIG }
   const { host, mounted, poll } = await start(output)
   await poll()
   assert.deepEqual(statusBar(host), { text: 'Sign in #1 | work: 5h 42%, Week 31%, Fable 18%', tone: 'warning' })
@@ -122,7 +176,7 @@ void test('warns in the status bar and notifies once when an account that is not
 })
 
 void test('shows an error instead of stale data when the shape is unknown', async () => {
-  const output = { status: statusManaged(42), list: LIST }
+  const output = { status: statusManaged(42), list: LIST, config: CONFIG }
   const { host, mounted, poll } = await start(output)
   output.status = '{"schemaVersion": 2, "active": {"email": "work@example.com"}}'
   output.list = '{"schemaVersion": 1, "accounts": null}'
@@ -136,7 +190,7 @@ void test('shows an error instead of stale data when the shape is unknown', asyn
 })
 
 void test('answers the panel with the accounts cswap lists, the threshold and the reading time', async () => {
-  const { mounted } = await start({ status: statusManaged(42), list: LIST })
+  const { mounted } = await start({ status: statusManaged(42), list: LIST, config: CONFIG })
   const answer = await mounted.request('cswap.accounts')
   assert.deepEqual(answer.ok ? { names: answer.accounts.map((account) => account.name), threshold: answer.threshold, fetchedAt: answer.fetchedAt } : answer, {
     names: ['personal@example.com', 'work', 'lab'],

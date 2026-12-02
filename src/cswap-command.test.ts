@@ -1,4 +1,5 @@
-// The security boundary: the runner starts only `cswap status --json` and `cswap list --json`, without a shell.
+// The security boundary: the runner starts only `cswap status --json`, `cswap list --json` and
+// `cswap config list --json`, without a shell.
 import { assert, test } from 'orca/testing'
 import { createCswapRunner, type ExecFile } from './cswap-command'
 
@@ -12,13 +13,15 @@ function recordingExecFile() {
   return { calls, run: createCswapRunner(execFile) }
 }
 
-void test('runs exactly cswap status --json and cswap list --json, without a shell', async () => {
+void test('runs exactly cswap status --json, cswap list --json and cswap config list --json, without a shell', async () => {
   const { calls, run } = recordingExecFile()
   assert.equal(await run('status'), '{"schemaVersion": 1}\n')
   assert.equal(await run('list'), '{"schemaVersion": 1}\n')
+  assert.equal(await run('config'), '{"schemaVersion": 1}\n')
   assert.deepEqual(calls, [
     { file: 'cswap', args: ['status', '--json'], shell: false },
-    { file: 'cswap', args: ['list', '--json'], shell: false }
+    { file: 'cswap', args: ['list', '--json'], shell: false },
+    { file: 'cswap', args: ['config', 'list', '--json'], shell: false }
   ])
 })
 

@@ -164,6 +164,25 @@ export function parseStatus(text: string, now: number): ActiveAccount {
   return { kind: 'unmanaged', email: field(active, 'email', isString, 'a string') }
 }
 
+/** cswap's auto-switch lines in percent; null where a setting is missing, unset or not a number. */
+export type AutoSwitchConfig = {
+  /** `autoswitch.threshold`: the 5-hour line (and every window's, without a weekly one). */
+  threshold: number | null
+  /** `autoswitch.weeklyThreshold`: the line of the weekly and per-model windows. */
+  weeklyThreshold: number | null
+}
+
+/** Reads the auto-switch lines from `cswap config list --json`. */
+export function parseConfig(text: string): AutoSwitchConfig {
+  const settings = readPayload(text)['settings']
+  if (!Array.isArray(settings)) fail('settings is not a list')
+  const valueOf = (key: string): number | null => {
+    const entry: unknown = settings.find((setting: unknown) => isObject(setting) && setting['key'] === key)
+    return isObject(entry) ? optional(entry['value'], isNumber) : null
+  }
+  return { threshold: valueOf('autoswitch.threshold'), weeklyThreshold: valueOf('autoswitch.weeklyThreshold') }
+}
+
 /** `now`: milliseconds since the epoch, to tell whether a login has expired. */
 export function parseList(text: string, now: number): Account[] {
   const accounts = readPayload(text)['accounts']

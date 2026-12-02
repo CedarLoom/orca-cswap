@@ -1,12 +1,12 @@
 // The plugin's worker: Orca keeps it running while the plugin is enabled, because it has a status
-// bar item. It polls `cswap status --json` and `cswap list --json` for the status bar and answers the
-// panel's account list.
+// bar item. It polls `cswap status --json`, `cswap list --json` and `cswap config list --json` for the
+// status bar and the alerts, and answers the panel's account list.
 import { execFile } from 'node:child_process'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { createCswapRunner, type RunCswap } from './cswap-command'
-import { parseList, parseStatus, type Account, type ActiveAccount } from './cswap-json'
+import { parseConfig, parseList, parseStatus, type Account, type ActiveAccount, type AutoSwitchConfig } from './cswap-json'
 import type { AccountsAnswer } from './protocol'
-import { nextAlert } from './usage-alert'
+import { alertThresholds, nextAlert, type AlertThresholds } from './usage-alert'
 import { highestPct, paceText, percentText, resetText, toneOf, windowsOf, type NamedWindow, type UsageTone } from './usage-windows'
 
 const STATUS_ITEM = 'cswap-usage'
@@ -28,10 +28,32 @@ function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-async function readThreshold(orca: OrcaWorkerApi): Promise<number> {
+/** The usageThreshold setting; null while it is unset. */
+async function readOverride(orca: OrcaWorkerApi): Promise<number | null> {
   const value = await orca.settings.get(THRESHOLD_SETTING)
+  if (value === undefined || value === null) return null
   if (typeof value !== 'number') throw new Error(`The ${THRESHOLD_SETTING} setting is not a number`)
   return value
+}
+
+type ConfigReader = () => Promise<AutoSwitchConfig | null>
+
+/** After a failed read it answers the last good one, so a passing failure does not move the alert points. */
+function configReader(orca: OrcaWorkerApi, run: RunCswap): ConfigReader {
+  let last: AutoSwitchConfig | null = null
+  return async () => {
+    try {
+      last = parseConfig(await run('config'))
+    } catch (error) {
+      orca.log(`cswap config list failed, ${last === null ? 'alerting at the fallback points' : 'keeping the last lines read'}: ${message(error)}`)
+    }
+    return last
+  }
+}
+
+async function readThresholds(orca: OrcaWorkerApi, readConfig: ConfigReader): Promise<AlertThresholds> {
+  const override = await readOverride(orca)
+  return alertThresholds(await readConfig(), override)
 }
 
 function windowLine(window: NamedWindow): string {
@@ -93,40 +115,54 @@ async function notifySignIn(orca: OrcaWorkerApi, account: Account): Promise<void
   if (account.loginExpired !== wasExpired) await orca.storage.set(key, account.loginExpired)
 }
 
-async function alertWindow(orca: OrcaWorkerApi, account: Account, window: NamedWindow, threshold: number): Promise<void> {
+/** The alert names auto-switch when it fires past cswap's own line: the account is still active there. */
+function alertText(account: Account, window: NamedWindow, pct: number, { threshold, autoSwitch }: { threshold: number; autoSwitch: boolean }) {
+  if (autoSwitch) {
+    return {
+      title: `Auto-switch did not switch: ${window.title} at ${percentText(pct)}`,
+      body: `${account.name} is still the active account at ${percentText(pct)} of its ${window.title} usage, past cswap's auto-switch line (alert at ${percentText(threshold)}).`
+    }
+  }
+  return {
+    title: `Claude usage at ${percentText(pct)}: ${window.title}`,
+    body: `${account.name} has spent ${percentText(pct)} of its ${window.title} usage (alert at ${percentText(threshold)}).`
+  }
+}
+
+/** Once per window crossing; the usage of a window only falls at its reset, so once per account and reset. */
+async function alertWindow(orca: OrcaWorkerApi, account: Account, window: NamedWindow, thresholds: AlertThresholds): Promise<void> {
   const pct = window.usage.pct
   if (pct === null) return
+  const session = window.kind === 'session'
+  const threshold = session ? thresholds.fiveHour : thresholds.weekly
   const key = `alert:${account.email}:${account.organizationUuid}:${window.id}`
   const wasAbove = (await orca.storage.get(key)) === true
   const { above, notify } = nextAlert(wasAbove, pct, threshold)
   if (notify) {
-    await orca.host.call('notifications.show', {
-      title: `Claude usage at ${percentText(pct)}: ${window.title}`,
-      body: `${account.name} has spent ${percentText(pct)} of its ${window.title} usage (alert at ${percentText(threshold)}).`
-    })
+    await orca.host.call('notifications.show', alertText(account, window, pct, { threshold, autoSwitch: !session || thresholds.autoSwitch }))
   }
   // Written after the notification, so a failed one is tried again on the next poll.
   if (above !== wasAbove) await orca.storage.set(key, above)
 }
 
-async function alertOnCrossing(orca: OrcaWorkerApi, active: ActiveAccount, threshold: number): Promise<void> {
+async function alertOnCrossing(orca: OrcaWorkerApi, active: ActiveAccount, thresholds: AlertThresholds): Promise<void> {
   if (active.kind !== 'managed') return
   const { account } = active
-  await Promise.all(windowsOf(account).map((window) => alertWindow(orca, account, window, threshold)))
+  await Promise.all(windowsOf(account).map((window) => alertWindow(orca, account, window, thresholds)))
 }
 
-async function refreshStatus(orca: OrcaWorkerApi, { run, now }: WorkerDeps): Promise<void> {
+async function refreshStatus(orca: OrcaWorkerApi, { run, now }: WorkerDeps, readConfig: ConfigReader): Promise<void> {
   let active: ActiveAccount
-  let threshold: number
+  let thresholds: AlertThresholds
   try {
     active = parseStatus(await run('status'), now())
-    threshold = await readThreshold(orca)
+    thresholds = await readThresholds(orca, readConfig)
   } catch (error) {
     const tooltip = clip(message(error), MAX_TOOLTIP)
     await orca.host.call('statusBar.update', { id: STATUS_ITEM, icon: 'gauge', text: 'cswap: error', tone: 'danger', tooltip })
     return
   }
-  let view = activeView(active, threshold)
+  let view = activeView(active, thresholds.fiveHour)
   let accounts: Account[] = []
   // The list covers the accounts that are not active, and only it carries `loginExpiresAt`. Run after
   // the status, not beside it, so a poll never has two cswap processes refreshing tokens at once.
@@ -136,16 +172,16 @@ async function refreshStatus(orca: OrcaWorkerApi, { run, now }: WorkerDeps): Pro
     view = { ...view, tooltip: `Sign-ins not checked: ${message(error)}\n${view.tooltip}` }
   }
   await showStatus(orca, view, accounts.filter((account) => account.loginExpired))
-  await alertOnCrossing(orca, active, threshold)
+  await alertOnCrossing(orca, active, thresholds)
   await Promise.all(accounts.map((account) => notifySignIn(orca, account)))
 }
 
-async function listAccounts(orca: OrcaWorkerApi, { run, now }: WorkerDeps): Promise<AccountsAnswer> {
+async function listAccounts(orca: OrcaWorkerApi, { run, now }: WorkerDeps, readConfig: ConfigReader): Promise<AccountsAnswer> {
   try {
     const list = await run('list')
     const fetchedAt = now()
     const accounts = parseList(list, fetchedAt)
-    return { ok: true, accounts, threshold: await readThreshold(orca), fetchedAt }
+    return { ok: true, accounts, threshold: (await readThresholds(orca, readConfig)).fiveHour, fetchedAt }
   } catch (error) {
     return { ok: false, error: message(error) }
   }
@@ -155,9 +191,10 @@ export function createWorker(deps: WorkerDeps) {
   let stop: (() => void) | undefined
   return {
     activate: async (orca: OrcaWorkerApi): Promise<void> => {
-      orca.panels.handle('cswap.accounts', () => listAccounts(orca, deps))
+      const readConfig = configReader(orca, deps.run)
+      orca.panels.handle('cswap.accounts', () => listAccounts(orca, deps, readConfig))
       const poll = (): Promise<void> =>
-        refreshStatus(orca, deps).catch((error: unknown) => orca.log(`Status refresh failed: ${message(error)}`))
+        refreshStatus(orca, deps, readConfig).catch((error: unknown) => orca.log(`Status refresh failed: ${message(error)}`))
       stop = deps.every(POLL_MS, poll)
       await poll()
     },

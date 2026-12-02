@@ -156,7 +156,7 @@ function Subtitle({ current }: { current: AccountsAnswer | null }) {
   if (current === null || !current.ok) return null
   return (
     <Text muted size="sm">
-      Updated <RelativeTime at={current.fetchedAt} />, alert at {percentText(current.threshold)}
+      Updated <RelativeTime at={current.fetchedAt} />, 5-hour alert at {percentText(current.threshold)}
     </Text>
   )
 }
