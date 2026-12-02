@@ -127,15 +127,16 @@ async function refreshStatus(orca: OrcaWorkerApi, { run, now }: WorkerDeps): Pro
     return
   }
   let view = activeView(active, threshold)
-  let accounts: Account[] = []
   // Without the list, the active account's own `relogin_required` from `cswap status` still warns.
   let expired: Account[] = active.kind === 'managed' && active.account.loginExpired ? [active.account] : []
+  let accounts: Account[] = expired
   // The list covers the accounts that are not active, and only it carries `loginExpiresAt`. It runs
   // after the status so one poll starts one cswap process at a time; a panel refresh may still run
   // beside it.
   try {
     // A disabled account is held out of rotation on purpose: no warning for it unless it is in use.
-    accounts = parseList(await run('list'), now()).filter((account) => account.active || !account.disabled)
+    // A healthy one stays in, so its notified marker is cleared.
+    accounts = parseList(await run('list'), now()).filter((account) => account.active || !account.disabled || !account.loginExpired)
     expired = accounts.filter((account) => account.loginExpired)
   } catch (error) {
     view = { ...view, tooltip: `Sign-ins not checked: ${message(error)}\n${view.tooltip}` }

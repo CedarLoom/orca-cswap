@@ -57,6 +57,11 @@ function notified(host: ReturnType<typeof mockHost>): string[] {
   return host.callsOf('notifications.show').map(titleOf)
 }
 
+/** `list` with account 1 held out of rotation. */
+function disabled(list: string): string {
+  return list.replace('"number": 1,', '"number": 1, "disabled": true,')
+}
+
 void test('shows the active account and every usage window in the status bar, toned by the highest', async () => {
   const output = { status: statusManaged(42), list: NO_ACCOUNTS }
   const { host, mounted, poll } = await start(output)
@@ -134,6 +139,22 @@ void test('still warns for an active account cswap status reports as needing a n
   const { host, mounted } = await start(output)
   assert.deepEqual(statusBar(host), { text: 'Sign in #1 | personal@example.com: 5h -, Week -', tone: 'warning' })
   assert.deepEqual(statusWarning(host), { icon: 'warning', firstLine: 'Sign-in needed for personal@example.com: run cswap login 1' })
+  assert.deepEqual(notified(host), ['Sign in again to personal@example.com'])
+  await mounted.deactivate()
+})
+
+void test('notifies again for an account whose login was renewed while it was disabled, then expired and was enabled', async () => {
+  // Account 1 of LIST is not active and its login expired before NOW.
+  const renewed = LIST.replace('"loginExpiresAt": "2026-11-30T09:00:00Z"', '"loginExpiresAt": "2027-01-15T09:00:00Z"')
+  const output = { status: statusManaged(42), list: LIST }
+  const { host, mounted, poll } = await start(output)
+  output.list = disabled(renewed)
+  await poll()
+  output.list = disabled(LIST)
+  await poll()
+  output.list = LIST
+  await poll()
+  assert.deepEqual(notified(host), ['Sign in again to personal@example.com', 'Sign in again to personal@example.com'])
   await mounted.deactivate()
 })
 
