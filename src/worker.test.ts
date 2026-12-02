@@ -6,6 +6,9 @@ import { createWorker } from './worker'
 
 async function idle(): Promise<void> {}
 
+/** `cswap list --json` with no accounts, for the tests that are not about the list. */
+const NO_ACCOUNTS = '{"schemaVersion": 1, "activeAccountNumber": null, "accounts": []}'
+
 /** A worker whose cswap answers from `output`; `poll()` runs one timer tick. */
 async function start(output: Record<CswapQuery, string>) {
   let tick = idle
@@ -48,7 +51,7 @@ function notified(host: ReturnType<typeof mockHost>): string[] {
 }
 
 void test('shows the active account and every usage window in the status bar, toned by the highest', async () => {
-  const output = { status: statusManaged(42), list: LIST }
+  const output = { status: statusManaged(42), list: NO_ACCOUNTS }
   const { host, mounted, poll } = await start(output)
   assert.deepEqual(statusBar(host), { text: 'work: 5h 42%, Week 31%, Fable 18%', tone: 'neutral' })
 
@@ -64,7 +67,7 @@ void test('shows the active account and every usage window in the status bar, to
 })
 
 void test('notifies once per crossing of the threshold in each window, not on every refresh', async () => {
-  const output = { status: statusManaged(42), list: LIST }
+  const output = { status: statusManaged(42), list: NO_ACCOUNTS }
   const { host, mounted, poll } = await start(output)
   // One tick at a time: each reads the alert state the previous one stored.
   const pollWith = async (status: string): Promise<void> => {
@@ -96,6 +99,25 @@ void test('notifies once per crossing of the threshold in each window, not on ev
     'alert:work@example.com:00000000-0000-4000-8000-000000000002:scoped:Fable': true,
     'alert:team@example.com:00000000-0000-4000-8000-000000000002:fiveHour': true
   })
+  await mounted.deactivate()
+})
+
+void test('warns in the status bar and notifies once when an account that is not active needs a new sign-in', async () => {
+  // Account 1 of LIST is not active and its login expired before NOW.
+  const renewed = LIST.replace('"loginExpiresAt": "2026-11-30T09:00:00Z"', '"loginExpiresAt": "2027-01-15T09:00:00Z"')
+  const output = { status: statusManaged(42), list: LIST }
+  const { host, mounted, poll } = await start(output)
+  await poll()
+  assert.deepEqual(statusBar(host), { text: 'Sign in #1 | work: 5h 42%, Week 31%, Fable 18%', tone: 'warning' })
+
+  output.list = renewed
+  await poll()
+  assert.deepEqual(statusBar(host), { text: 'work: 5h 42%, Week 31%, Fable 18%', tone: 'neutral' })
+
+  output.list = LIST
+  await poll()
+  assert.deepEqual(mounted.refusals, [])
+  assert.deepEqual(notified(host), ['Sign in again to personal@example.com', 'Sign in again to personal@example.com'])
   await mounted.deactivate()
 })
 
