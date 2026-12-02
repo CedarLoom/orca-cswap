@@ -22,3 +22,7 @@ updates:
     groups:
       npm:
         patterns: ['*']
+    ignore:
+      # The typings match the Node.js major the plugin and CI run on, bumped by hand with node-version in checks.yml.
+      - dependency-name: '@types/node'
+        update-types: ['version-update:semver-major']
