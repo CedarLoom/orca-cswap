@@ -1,25 +1,51 @@
 # orca-cswap
 
-An Orca plugin for claude-swap: it shows which Claude account is active and how much of its usage is spent, in Orca's status bar and a panel.
+This plugin for [Orca](https://github.com/stablyai/orca), an app for running coding agents, shows which Claude account you are using and how close it is to its usage limits. It is for people who switch between several Claude accounts with [claude-swap](https://github.com/realiti4/claude-swap), the `cswap` command.
+
+It only reads. It never switches accounts.
 
 ## Install
+
+You need:
+
+- Orca 1.4.248 or later.
+- claude-swap, installed so that Orca finds the `cswap` command. Its [install guide](https://github.com/realiti4/claude-swap#installation) uses `uv tool install claude-swap` or `pipx install claude-swap`.
+
+Then install the plugin:
 
 ```sh
 orca plugin install CedarLoom/orca-cswap
 ```
 
-Orca installs the newest `vX.Y.Z` release tag. The plugin runs its own worker, so Orca asks you to approve it on the first load.
+The plugin runs its own code, so Orca does not install it yet. It prints what the plugin may do and a command to approve it, ending in `--approve` and a code. Read the list, then run that command.
 
-It needs [claude-swap](https://github.com/realiti4/claude-swap) on the `PATH` Orca sees, as `cswap`.
+## What you see next
 
-## What it shows
+Claude limits how much each account may use in a window of time: one window of 5 hours, one of a week for all models, and weekly ones for some groups of models. The plugin shows how full each window is.
 
-- **Status bar**: the active account (its alias, else its e-mail address) and the share spent of each usage window (5 hours, the week of all models, and the week of each model group cswap reports, such as Fable), from `cswap status --json` once a minute. Its tone follows the highest window; its tooltip lists every window with its reset and pace. When any account, active or not, needs a new sign-in (from `cswap list --json`, read right after the status; an account held out with `cswap disable` counts only while it is active), the item turns amber (or stays red) with a warning icon, starts with `Sign in #N`, and its tooltip names `cswap login N`.
-- **Sign-in notification**: one desktop notification when an account's login starts needing `cswap login N`, and another only after it was renewed and expires again.
-- **Panel**: one card per account `cswap list --json` reports, with its plan, a gauge per usage window (percent, bar, time to reset, and a tooltip with the reset time and pace), the active account highlighted, and the `cswap login N` command when a login has expired. Refresh reads it again.
-- **Alert**: the setting "Usage alert (%)" (default 80) sends one desktop notification when a window of the active account reaches it, and another for that window only after its usage has dropped below it and crosses it again. Gauges turn amber at the setting and red at 95%.
+| Place | What it shows |
+| --- | --- |
+| Status bar, at the bottom of Orca | The active account and the percent used per window, such as `work: 5h 40%, Week 12%`. The account shows by its cswap alias, else its e-mail address. It updates once a minute. Hover for each window's reset time and whether, at the current rate, the usage lasts until then. |
+| Panel | One card per account in cswap: its plan, a bar per window with the time to reset, and the active account marked. Press Refresh to read again. |
+| Notifications | A desktop notification when a window of the active account reaches your alert level. It fires again for that window only after usage drops below the level and climbs back to it. |
 
-The plugin only reads: its worker runs `cswap status --json` and `cswap list --json`, without a shell, and nothing else. It never switches accounts. Both commands may ask Anthropic's usage API for a fresh reading when cswap's stored one is out of date. Output in any shape other than cswap's `schemaVersion` 1 shows as an error, not as old data.
+Your alert level is the plugin setting **Usage alert (%)**, 80 by default. A window turns amber at that level and red at 95%. The status bar takes the color of the fullest window.
+
+If the status bar reads `cswap: error`, hover it for the reason. `cswap was not found on PATH` means Orca cannot find the `cswap` command.
+
+## When an account needs a new sign-in
+
+When the saved sign-in of an account in cswap has expired, the plugin:
+
+- starts the status bar text with `Sign in #N`, where N is the account's number in cswap, and turns it amber (or keeps it red);
+- sends one desktop notification;
+- shows the command to run in that account's card.
+
+Run `cswap login N` in a terminal to sign in again. An account you paused with `cswap disable` warns only while it is the active one.
+
+## What the plugin runs
+
+Only `cswap status --json` and `cswap list --json`. If cswap changes its output format (anything other than its `schemaVersion` 1), the plugin shows an error instead of old numbers.
 
 ## Development
 
@@ -28,11 +54,11 @@ npm ci --ignore-scripts
 orca plugin dev load .
 ```
 
-`orca plugin dev load .` loads this folder into Orca as a development plugin. [AGENTS.md](https://github.com/CedarLoom/orca-cswap/blob/main/AGENTS.md) lists the checks a change passes.
+The second command loads this folder into Orca as a plugin under development. [AGENTS.md](https://github.com/CedarLoom/orca-cswap/blob/main/AGENTS.md) lists the checks a change must pass.
 
 ## Issues
 
-Work is tracked in the [issues](https://github.com/CedarLoom/orca-cswap/issues) of this repository.
+Bugs and plans are tracked in the [issues](https://github.com/CedarLoom/orca-cswap/issues) of this repository.
 
 ## License
 
