@@ -7,7 +7,7 @@ import { createCswapRunner, type RunCswap } from './cswap-command'
 import { parseConfig, parseList, parseStatus, type Account, type ActiveAccount, type AutoSwitchConfig } from './cswap-json'
 import type { AccountsAnswer } from './protocol'
 import { alertThresholds, nextAlert, type AlertThresholds } from './usage-alert'
-import { highestPct, paceText, percentText, resetText, toneOf, windowsOf, type NamedWindow, type UsageTone } from './usage-windows'
+import { highestTone, paceText, percentText, resetText, windowsOf, type NamedWindow, type SwitchLines, type UsageTone } from './usage-windows'
 
 const STATUS_ITEM = 'cswap-usage'
 const THRESHOLD_SETTING = 'usageThreshold'
@@ -69,12 +69,12 @@ function statusTooltip(account: Account, windows: readonly NamedWindow[]): strin
 
 type StatusView = { text: string; tone: UsageTone; tooltip: string }
 
-function activeView(active: ActiveAccount, threshold: number): StatusView {
+function activeView(active: ActiveAccount, lines: SwitchLines): StatusView {
   if (active.kind === 'none') return { text: 'No Claude account', tone: 'neutral', tooltip: 'Claude Code is not logged in' }
   if (active.kind === 'unmanaged') return { text: active.email, tone: 'neutral', tooltip: 'Active Claude account, not managed by cswap' }
   const windows = windowsOf(active.account)
   const figures = windows.map((window) => `${window.short} ${percentText(window.usage.pct)}`).join(', ')
-  return { text: `${active.account.name}: ${figures}`, tone: toneOf(highestPct(windows), threshold), tooltip: statusTooltip(active.account, windows) }
+  return { text: `${active.account.name}: ${figures}`, tone: highestTone(windows, lines), tooltip: statusTooltip(active.account, windows) }
 }
 
 /** Orca refuses a longer value, and the item then keeps its old one. */
@@ -162,7 +162,7 @@ async function refreshStatus(orca: OrcaWorkerApi, { run, now }: WorkerDeps, read
     await orca.host.call('statusBar.update', { id: STATUS_ITEM, icon: 'gauge', text: 'cswap: error', tone: 'danger', tooltip })
     return
   }
-  let view = activeView(active, thresholds.fiveHour)
+  let view = activeView(active, thresholds.lines)
   let accounts: Account[] = []
   // The list covers the accounts that are not active, and only it carries `loginExpiresAt`. Run after
   // the status, not beside it, so a poll never has two cswap processes refreshing tokens at once.
@@ -181,7 +181,8 @@ async function listAccounts(orca: OrcaWorkerApi, { run, now }: WorkerDeps, readC
     const list = await run('list')
     const fetchedAt = now()
     const accounts = parseList(list, fetchedAt)
-    return { ok: true, accounts, threshold: (await readThresholds(orca, readConfig)).fiveHour, fetchedAt }
+    const { fiveHour, lines } = await readThresholds(orca, readConfig)
+    return { ok: true, accounts, threshold: fiveHour, lines, fetchedAt }
   } catch (error) {
     return { ok: false, error: message(error) }
   }

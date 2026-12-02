@@ -30,17 +30,22 @@ export function windowsOf(account: Account): NamedWindow[] {
   ]
 }
 
-/** Warning from `threshold` on, danger from 95 on; unknown usage is neutral. */
-export function toneOf(pct: number | null, threshold: number): UsageTone {
+/** cswap's move-away lines in percent: `autoswitch.threshold` for 5 hours, `autoswitch.weeklyThreshold` for the rest. */
+export type SwitchLines = { fiveHour: number; weekly: number }
+
+/** Warning from cswap's line for the window on, danger from 95 on; unknown usage is neutral. */
+export function toneOf(window: NamedWindow, lines: SwitchLines): UsageTone {
+  const pct = window.usage.pct
   if (pct === null) return 'neutral'
   if (pct >= DANGER_PCT) return 'danger'
-  return pct >= threshold ? 'warning' : 'neutral'
+  return pct >= (window.kind === 'session' ? lines.fiveHour : lines.weekly) ? 'warning' : 'neutral'
 }
 
-/** The highest known percent of `windows`; null when none is known. */
-export function highestPct(windows: readonly NamedWindow[]): number | null {
-  const known = windows.flatMap((window) => (window.usage.pct === null ? [] : [window.usage.pct]))
-  return known.length === 0 ? null : Math.max(...known)
+const TONE_RANK: Record<UsageTone, number> = { neutral: 0, warning: 1, danger: 2 }
+
+/** The strongest tone among `windows`. */
+export function highestTone(windows: readonly NamedWindow[], lines: SwitchLines): UsageTone {
+  return windows.map((window) => toneOf(window, lines)).reduce<UsageTone>((top, tone) => (TONE_RANK[tone] > TONE_RANK[top] ? tone : top), 'neutral')
 }
 
 export function percentText(pct: number | null): string {
