@@ -20,7 +20,8 @@ void test('reads the active account from cswap status --json', () => {
       sevenDay: { pct: 31, countdown: '3d 14h', clock: 'Sat 08:00', aheadOfPace: false, projectedExhaustionAt: null, willLastToReset: true },
       scoped: [{ name: 'Fable', pct: 18, countdown: '3d 14h', clock: 'Sat 08:00', aheadOfPace: false, projectedExhaustionAt: null, willLastToReset: true }],
       plan: null,
-      loginExpired: false
+      loginExpired: false,
+      disabled: false
     }
   })
   assert.deepEqual(parseStatus(STATUS_EXPIRED, NOW), {
@@ -36,7 +37,8 @@ void test('reads the active account from cswap status --json', () => {
       sevenDay: UNKNOWN,
       scoped: [],
       plan: null,
-      loginExpired: false
+      loginExpired: false,
+      disabled: false
     }
   })
   assert.deepEqual(parseStatus(STATUS_UNMANAGED, NOW), { kind: 'unmanaged', email: 'other@example.com' })

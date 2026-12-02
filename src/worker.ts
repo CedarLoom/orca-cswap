@@ -1,16 +1,20 @@
 // The plugin's worker: Orca keeps it running while the plugin is enabled, because it has a status
-// bar item. It polls `cswap status --json` for the status bar and answers the panel's account list.
+// bar item. It polls `cswap status --json` and `cswap list --json` for the status bar and answers the
+// panel's account list.
 import { execFile } from 'node:child_process'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { createCswapRunner, type RunCswap } from './cswap-command'
 import { parseList, parseStatus, type Account, type ActiveAccount } from './cswap-json'
 import type { AccountsAnswer } from './protocol'
 import { nextAlert } from './usage-alert'
-import { highestPct, paceText, percentText, resetText, toneOf, windowsOf, type NamedWindow } from './usage-windows'
+import { highestPct, paceText, percentText, resetText, toneOf, windowsOf, type NamedWindow, type UsageTone } from './usage-windows'
 
 const STATUS_ITEM = 'cswap-usage'
 const THRESHOLD_SETTING = 'usageThreshold'
 const POLL_MS = 60_000
+// The longest status bar text and tooltip Orca accepts (its StatusBarItemContribution schema).
+const MAX_TEXT = 64
+const MAX_TOOLTIP = 256
 
 export type WorkerDeps = {
   run: RunCswap
@@ -37,28 +41,56 @@ function windowLine(window: NamedWindow): string {
 
 function statusTooltip(account: Account, windows: readonly NamedWindow[]): string {
   const plan = account.plan === null ? '' : ` (${account.plan})`
-  const login = account.loginExpired ? [`Login expired: run cswap login ${account.number}`] : []
   const usage = account.usageStatus === 'ok' ? [] : [`No usage reading: ${account.usageStatus.replaceAll('_', ' ')}`]
-  return [`Active Claude account ${account.name}${plan}`, ...login, ...usage, ...windows.map(windowLine)].join('\n')
+  return [`Active Claude account ${account.name}${plan}`, ...usage, ...windows.map(windowLine)].join('\n')
 }
 
-async function showStatus(orca: OrcaWorkerApi, active: ActiveAccount, threshold: number): Promise<void> {
-  if (active.kind === 'none') {
-    await orca.host.call('statusBar.update', { id: STATUS_ITEM, text: 'No Claude account', tone: 'neutral', tooltip: 'Claude Code is not logged in' })
-    return
-  }
-  if (active.kind === 'unmanaged') {
-    await orca.host.call('statusBar.update', { id: STATUS_ITEM, text: active.email, tone: 'neutral', tooltip: 'Active Claude account, not managed by cswap' })
-    return
-  }
+type StatusView = { text: string; tone: UsageTone; tooltip: string }
+
+function activeView(active: ActiveAccount, threshold: number): StatusView {
+  if (active.kind === 'none') return { text: 'No Claude account', tone: 'neutral', tooltip: 'Claude Code is not logged in' }
+  if (active.kind === 'unmanaged') return { text: active.email, tone: 'neutral', tooltip: 'Active Claude account, not managed by cswap' }
   const windows = windowsOf(active.account)
   const figures = windows.map((window) => `${window.short} ${percentText(window.usage.pct)}`).join(', ')
+  return { text: `${active.account.name}: ${figures}`, tone: toneOf(highestPct(windows), threshold), tooltip: statusTooltip(active.account, windows) }
+}
+
+/** Orca refuses a longer value, and the item then keeps its old one. */
+function clip(value: string, max: number): string {
+  return value.length <= max ? value : `${value.slice(0, max - 3)}...`
+}
+
+/** The active account's view, led by a warning naming every account, active or not, whose login needs `cswap login`. */
+async function showStatus(orca: OrcaWorkerApi, view: StatusView, expired: readonly Account[]): Promise<void> {
+  const warned: StatusView =
+    expired.length === 0
+      ? view
+      : {
+          text: `Sign in ${expired.map((account) => `#${account.number}`).join(', ')} | ${view.text}`,
+          tone: view.tone === 'danger' ? 'danger' : 'warning',
+          tooltip: [...expired.map((account) => `Sign-in needed for ${account.name}: run cswap login ${account.number}`), view.tooltip].join('\n')
+        }
   await orca.host.call('statusBar.update', {
     id: STATUS_ITEM,
-    text: `${active.account.name}: ${figures}`,
-    tone: toneOf(highestPct(windows), threshold),
-    tooltip: statusTooltip(active.account, windows)
+    icon: expired.length === 0 ? 'gauge' : 'warning',
+    text: clip(warned.text, MAX_TEXT),
+    tone: warned.tone,
+    tooltip: clip(warned.tooltip, MAX_TOOLTIP)
   })
+}
+
+/** Notifies once when an account's login starts needing `cswap login`, and again only after it was renewed. */
+async function notifySignIn(orca: OrcaWorkerApi, account: Account): Promise<void> {
+  const key = `signin:${account.email}:${account.organizationUuid}`
+  const wasExpired = (await orca.storage.get(key)) === true
+  if (account.loginExpired && !wasExpired) {
+    await orca.host.call('notifications.show', {
+      title: `Sign in again to ${account.name}`,
+      body: `The stored login of ${account.name} has expired. Run cswap login ${account.number} in a terminal; until then cswap cannot use it.`
+    })
+  }
+  // Written after the notification, so a failed one is tried again on the next poll.
+  if (account.loginExpired !== wasExpired) await orca.storage.set(key, account.loginExpired)
 }
 
 async function alertWindow(orca: OrcaWorkerApi, account: Account, window: NamedWindow, threshold: number): Promise<void> {
@@ -90,11 +122,29 @@ async function refreshStatus(orca: OrcaWorkerApi, { run, now }: WorkerDeps): Pro
     active = parseStatus(await run('status'), now())
     threshold = await readThreshold(orca)
   } catch (error) {
-    await orca.host.call('statusBar.update', { id: STATUS_ITEM, text: 'cswap: error', tone: 'danger', tooltip: message(error) })
+    const tooltip = clip(message(error), MAX_TOOLTIP)
+    await orca.host.call('statusBar.update', { id: STATUS_ITEM, icon: 'gauge', text: 'cswap: error', tone: 'danger', tooltip })
     return
   }
-  await showStatus(orca, active, threshold)
+  let view = activeView(active, threshold)
+  // Without the list, the active account's own `relogin_required` from `cswap status` still warns,
+  // and a renewed one still clears its notified marker.
+  let accounts: Account[] = active.kind === 'managed' ? [active.account] : []
+  let expired = accounts.filter((account) => account.loginExpired)
+  // The list covers the accounts that are not active, and only it carries `loginExpiresAt`. It runs
+  // after the status so one poll starts one cswap process at a time; a panel refresh may still run
+  // beside it.
+  try {
+    // A disabled account is held out of rotation on purpose: no warning for it unless it is in use.
+    // A healthy one stays in, so its notified marker is cleared.
+    accounts = parseList(await run('list'), now()).filter((account) => account.active || !account.disabled || !account.loginExpired)
+    expired = accounts.filter((account) => account.loginExpired)
+  } catch (error) {
+    view = { ...view, tooltip: `Sign-ins not checked: ${message(error)}\n${view.tooltip}` }
+  }
+  await showStatus(orca, view, expired)
   await alertOnCrossing(orca, active, threshold)
+  await Promise.all(accounts.map((account) => notifySignIn(orca, account)))
 }
 
 async function listAccounts(orca: OrcaWorkerApi, { run, now }: WorkerDeps): Promise<AccountsAnswer> {
