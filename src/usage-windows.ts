@@ -30,14 +30,23 @@ export function windowsOf(account: Account): NamedWindow[] {
   ]
 }
 
-/** cswap's move-away lines in percent: `autoswitch.threshold` for 5 hours, `autoswitch.weeklyThreshold` for the rest. */
-export type SwitchLines = { fiveHour: number; weekly: number }
+/**
+ * cswap's move-away lines in percent: `autoswitch.threshold` for 5 hours, `autoswitch.weeklyThreshold`
+ * for the rest; `models`: `autoswitch.model`, lowercased, the model groups whose window binds the move.
+ */
+export type SwitchLines = { fiveHour: number; weekly: number; models: readonly string[] }
 
-/** Warning from cswap's line for the window on, danger from 95 on; unknown usage is neutral. */
+/** cswap moves on the 5-hour and weekly windows, and on a model group's only when `autoswitch.model` names it or is `all`. */
+export function isWatched(window: NamedWindow, lines: SwitchLines): boolean {
+  return window.kind !== 'scoped' || lines.models.includes('all') || lines.models.includes(window.short.toLowerCase())
+}
+
+/** Warning from cswap's line on for a window it moves on, danger from 95 on; unknown usage is neutral. */
 export function toneOf(window: NamedWindow, lines: SwitchLines): UsageTone {
   const pct = window.usage.pct
   if (pct === null) return 'neutral'
   if (pct >= DANGER_PCT) return 'danger'
+  if (!isWatched(window, lines)) return 'neutral'
   return pct >= (window.kind === 'session' ? lines.fiveHour : lines.weekly) ? 'warning' : 'neutral'
 }
 

@@ -77,8 +77,9 @@ void test('shows the active account and every usage window in the status bar, to
 })
 
 void test('notifies once per crossing of the threshold in each window, not on every refresh', async () => {
-  // The setting puts the 5-hour alert at 80, cswap's weekly line puts the weekly ones at 80.
-  const output = { status: statusManaged(42), list: NO_ACCOUNTS, config: autoSwitchConfig(90, 80) }
+  // The setting puts the 5-hour alert at 80, cswap's weekly line puts the weekly ones at 80, and
+  // autoswitch.model makes Fable's window bind the move.
+  const output = { status: statusManaged(42), list: NO_ACCOUNTS, config: autoSwitchConfig(90, 80, 'Opus, Fable') }
   const { host, mounted, poll } = await start(output)
   // One tick at a time: each reads the alert state the previous one stored.
   const pollWith = async (status: string): Promise<void> => {
@@ -158,9 +159,19 @@ void test('keeps the last auto-switch lines read when one read of cswap settings
   await mounted.deactivate()
 })
 
-void test('alerts at the usageThreshold setting instead when it is set', async () => {
-  const alerts = await alertsAfter(CONFIG, 80, [statusManaged(79), statusManaged(85)])
+void test('alerts at the usageThreshold setting for 5 hours only when it is set', async () => {
+  const alerts = await alertsAfter(CONFIG, 80, [statusManaged(79, 85), statusManaged(85, 85)])
   assert.deepEqual(alerts, ['Claude usage at 85%: Session, 5 hours'])
+})
+
+void test('alerts the weekly window at cswap 5-hour line when no weekly line is set', async () => {
+  const alerts = await alertsAfter(autoSwitchConfig(80, null), null, [statusManaged(42, 79), statusManaged(42, 85)])
+  assert.deepEqual(alerts, ['Auto-switch did not switch: Week, all models at 85%'])
+})
+
+void test('does not alert a model group cswap does not move on', async () => {
+  const alerts = await alertsAfter(CONFIG, null, [statusManaged(42, 31, 94), statusManaged(42, 31, 96)])
+  assert.deepEqual(alerts, [])
 })
 
 void test('warns in the status bar and notifies once when an account that is not active needs a new sign-in', async () => {

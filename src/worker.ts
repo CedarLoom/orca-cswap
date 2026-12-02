@@ -7,7 +7,7 @@ import { createCswapRunner, type RunCswap } from './cswap-command'
 import { parseConfig, parseList, parseStatus, type Account, type ActiveAccount, type AutoSwitchConfig } from './cswap-json'
 import type { AccountsAnswer } from './protocol'
 import { alertThresholds, nextAlert, type AlertThresholds } from './usage-alert'
-import { highestTone, paceText, percentText, resetText, windowsOf, type NamedWindow, type SwitchLines, type UsageTone } from './usage-windows'
+import { highestTone, isWatched, paceText, percentText, resetText, windowsOf, type NamedWindow, type SwitchLines, type UsageTone } from './usage-windows'
 
 const STATUS_ITEM = 'cswap-usage'
 const THRESHOLD_SETTING = 'usageThreshold'
@@ -41,11 +41,15 @@ type ConfigReader = () => Promise<AutoSwitchConfig | null>
 /** After a failed read it answers the last good one, so a passing failure does not move the alert points. */
 function configReader(orca: OrcaWorkerApi, run: RunCswap): ConfigReader {
   let last: AutoSwitchConfig | null = null
+  let failing = false
   return async () => {
     try {
       last = parseConfig(await run('config'))
+      failing = false
     } catch (error) {
-      orca.log(`cswap config list failed, ${last === null ? 'alerting at the fallback points' : 'keeping the last lines read'}: ${message(error)}`)
+      // Once per run of failures: a cswap without `config list --json` would otherwise log every poll.
+      if (!failing) orca.log(`cswap config list failed, ${last === null ? 'alerting at the fallback points' : 'keeping the last lines read'}: ${message(error)}`)
+      failing = true
     }
     return last
   }
@@ -132,7 +136,8 @@ function alertText(account: Account, window: NamedWindow, pct: number, { thresho
 /** Once per window crossing; the usage of a window only falls at its reset, so once per account and reset. */
 async function alertWindow(orca: OrcaWorkerApi, account: Account, window: NamedWindow, thresholds: AlertThresholds): Promise<void> {
   const pct = window.usage.pct
-  if (pct === null) return
+  // A model group cswap does not move on cannot be a failed move.
+  if (pct === null || !isWatched(window, thresholds.lines)) return
   const session = window.kind === 'session'
   const threshold = session ? thresholds.fiveHour : thresholds.weekly
   const key = `alert:${account.email}:${account.organizationUuid}:${window.id}`

@@ -34,7 +34,7 @@
       {
         "key": "usageThreshold",
         "title": "5-hour usage alert (%)",
-        "description": "Optional. Notify once when the active account's 5-hour usage reaches this percentage. Unset, the alert fires when auto-switch did not switch: at cswap's autoswitch.threshold plus 5 (at most 100), or 95 when cswap's settings cannot be read. When set, this value takes precedence. The weekly and per-model windows alert at cswap's autoswitch.weeklyThreshold. Gauges turn amber at cswap's own line for each window and red at 95%.",
+        "description": "Optional. Notify once when the active account's 5-hour usage reaches this percentage. Unset, the alert fires when auto-switch did not switch: at cswap's autoswitch.threshold plus 5 (at most 100), or 95 when cswap's settings cannot be read. When set, this value takes precedence. The weekly window, and each model group autoswitch.model names, alerts at cswap's autoswitch.weeklyThreshold. Gauges turn amber at cswap's own line for each window and red at 95%.",
         "type": "integer",
         "minimum": 1,
         "maximum": 100

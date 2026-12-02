@@ -4,8 +4,8 @@ import { defineCheck } from 'orca/testing'
 import { LIST, NOW } from './cswap-fixtures'
 import { parseList } from './cswap-json'
 
-/** cswap's default lines: 90 for 5 hours, 95 for the week and the model groups. */
-const DEFAULT_LINES = { fiveHour: 90, weekly: 95 }
+/** cswap's defaults: 90 for 5 hours, 95 for the week, no model group binding the move. */
+const DEFAULT_LINES = { fiveHour: 90, weekly: 95, models: [] }
 
 export default defineCheck({
   accounts: {
@@ -13,7 +13,7 @@ export default defineCheck({
   },
   'low-lines': {
     requests: {
-      'cswap.accounts': () => ({ ok: true, accounts: parseList(LIST, NOW), threshold: 45, lines: { fiveHour: 40, weekly: 50 }, fetchedAt: NOW })
+      'cswap.accounts': () => ({ ok: true, accounts: parseList(LIST, NOW), threshold: 45, lines: { fiveHour: 40, weekly: 50, models: ['fable'] }, fetchedAt: NOW })
     }
   },
   empty: {

@@ -173,17 +173,25 @@ export type AutoSwitchConfig = {
   threshold: number | null
   /** `autoswitch.weeklyThreshold`: the line of the weekly and per-model windows. */
   weeklyThreshold: number | null
+  /** `autoswitch.model`, lowercased: the model groups whose weekly window also binds the move; `all` for every one. */
+  models: string[]
 }
 
 /** Reads the auto-switch lines from `cswap config list --json`. */
 export function parseConfig(text: string): AutoSwitchConfig {
   const settings = readPayload(text)['settings']
   if (!Array.isArray(settings)) fail('settings is not a list')
-  const valueOf = (key: string): number | null => {
+  const valueOf = (key: string): unknown => {
     const entry: unknown = settings.find((setting: unknown) => isObject(setting) && setting['key'] === key)
-    return isObject(entry) ? optional(entry['value'], isNumber) : null
+    return isObject(entry) ? entry['value'] : null
   }
-  return { threshold: valueOf('autoswitch.threshold'), weeklyThreshold: valueOf('autoswitch.weeklyThreshold') }
+  // cswap's own split (`parse_model_names`): comma-separated, trimmed, matched case-insensitively.
+  const model = optional(valueOf('autoswitch.model'), isString) ?? ''
+  return {
+    threshold: optional(valueOf('autoswitch.threshold'), isNumber),
+    weeklyThreshold: optional(valueOf('autoswitch.weeklyThreshold'), isNumber),
+    models: model.split(',').flatMap((name) => (name.trim() === '' ? [] : [name.trim().toLowerCase()]))
+  }
 }
 
 /** `now`: milliseconds since the epoch, to tell whether a login has expired. */

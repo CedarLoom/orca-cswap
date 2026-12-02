@@ -4,7 +4,7 @@ import type { AutoSwitchConfig } from './cswap-json'
 import type { SwitchLines } from './usage-windows'
 
 /** cswap's default lines, used when its settings cannot be read. */
-const DEFAULT_LINES: SwitchLines = { fiveHour: 90, weekly: 95 }
+const DEFAULT_LINES: SwitchLines = { fiveHour: 90, weekly: 95, models: [] }
 /** Points past cswap's 5-hour line at which auto-switch counts as not having switched. */
 const MARGIN_PCT = 5
 
@@ -19,7 +19,7 @@ export function alertThresholds(config: AutoSwitchConfig | null, override: numbe
   const fiveHour = config?.threshold ?? DEFAULT_LINES.fiveHour
   // cswap's own rule: without a weekly line, its 5-hour line applies to the weekly windows too.
   const weekly = config === null ? DEFAULT_LINES.weekly : (config.weeklyThreshold ?? fiveHour)
-  const lines = { fiveHour, weekly }
+  const lines = { fiveHour, weekly, models: config?.models ?? DEFAULT_LINES.models }
   if (override !== null) return { fiveHour: override, weekly, autoSwitch: false, lines }
   return { fiveHour: Math.min(fiveHour + MARGIN_PCT, 100), weekly, autoSwitch: true, lines }
 }
