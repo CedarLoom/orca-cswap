@@ -3,11 +3,8 @@
   "schemaVersion": 3,
   "minPlugin": "0.3.0",
   "startLabel": "cl:ready-for-agent",
-  "workersPerProject": 2,
-  "hostWorkerLimit": 5,
   "review": {
-    "reviewer": "eikelandin",
-    "soloOwner": true
+    "reviewer": "eikelandin"
   },
   "merge": {
     "allowed": true,
