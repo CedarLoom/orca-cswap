@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "cswap",
   "name": "cswap",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Shows the active Claude account and its 5-hour, weekly and per-model usage from claude-swap (cswap).",
   "license": "MIT",
   "homepage": "https://cedarloom.github.io/orca-cswap/",
