@@ -1,28 +1,65 @@
 # orca-cswap
 
-An Orca plugin for claude-swap: it shows which Claude account is active and how much of its usage is spent, in Orca's status bar and a panel.
+This plugin for [Orca](https://github.com/stablyai/orca), an app for running coding agents, shows which Claude account you are using and how close it is to its usage limits. It is for people who switch between several Claude accounts with [claude-swap](https://github.com/realiti4/claude-swap), the `cswap` command.
+
+It only reads. It never switches accounts or changes cswap's settings. Its readings use none of your Claude usage, unless you turned on cswap's usage probe (see [What the plugin runs](#what-the-plugin-runs)).
 
 ![The orca-cswap panel in Orca: three Claude accounts with their plans (Max 5x, Team) and a usage gauge for the 5-hour, weekly and Fable windows, one account highlighted amber near its weekly limit and the active one marked](docs/images/cswap-panel-wide.png)
 
 ## Install
 
+You need:
+
+- Orca 1.4.248 or later.
+- claude-swap, installed so that Orca finds the `cswap` command. Its [install guide](https://github.com/realiti4/claude-swap#installation) uses `uv tool install claude-swap` or `pipx install claude-swap`.
+
+Then install the plugin:
+
 ```sh
 orca plugin install CedarLoom/orca-cswap
 ```
 
-Orca installs the newest `vX.Y.Z` release tag. The plugin runs its own worker, so Orca asks you to approve it on the first load.
+The plugin runs its own code, so Orca does not install it yet. It prints what the plugin may do and a command to approve it, ending in `--approve` and a code. Read the list, then run that command.
 
-It needs [claude-swap](https://github.com/realiti4/claude-swap) on the `PATH` Orca sees, as `cswap`.
+## What you see next
 
-## What it shows
+Claude limits how much each account may use in a window of time: one window of 5 hours, one of a week for all models, and weekly ones for some groups of models. The plugin shows how full each window is.
 
-- **Status bar**: the active account (its alias, else its e-mail address) and the share spent of each usage window (5 hours, the week of all models, and the week of each model group cswap reports, such as Fable), from `cswap status --json` once a minute. Its tone follows the highest window; its tooltip lists every window with its reset and pace. When any account, active or not, needs a new sign-in (from `cswap list --json`, read right after the status; an account held out with `cswap disable` counts only while it is active), the item turns amber (or stays red) with a warning icon, starts with `Sign in #N`, and its tooltip names `cswap login N`.
-- **Sign-in notification**: one desktop notification when an account's login starts needing `cswap login N`, and another only after it was renewed and expires again.
-- **Panel**: one card per account `cswap list --json` reports, with its plan, a gauge per usage window (percent, bar, time to reset, and a tooltip with the reset time and pace), the active account highlighted, and the `cswap login N` command when a login has expired. Refresh reads it again.
-- **Alert when auto-switch did not switch**: one desktop notification when the active account is still active 5 points past cswap's own switch line for a window (at most 100). The 5-hour line is the account's own (`cswap threshold`, from `cswap list --json`), else `autoswitch.threshold`; the weekly line is `autoswitch.weeklyThreshold`, else that 5-hour line. A model group's weekly window (such as Fable) counts only when `autoswitch.model` names it or is `all`, as cswap moves on it only then. The settings come from `cswap config list --json`; when they cannot be read, cswap's default line of 90 applies. The optional setting "5-hour usage alert (%)" replaces the 5-hour point when set. Each window alerts once per account until its usage drops below the point, which happens at its reset.
-- **Colors**: a gauge, an account card and the status bar item turn amber when a window reaches cswap's move-away line for it (the alert's lines, without the 5 points), and red at 95%. Other model groups go from neutral to red.
+| Place | What it shows |
+| --- | --- |
+| Status bar, at the bottom of Orca | The active account and the percent used per window, such as `work: 5h 40%, Week 12%`. The account shows by its cswap alias, else its e-mail address. It updates once a minute. Hover for each window's reset time. For a weekly window, it also tells whether the usage lasts until then at the current rate. |
+| Panel | One card per account in cswap: its plan, a bar per window with the time to reset, and the active account marked. Press Refresh to read again. |
+| Notifications | A desktop notification when auto-switch did not switch: the active account is still in use 5 points past cswap's switch line for a window. With the plugin setting **5-hour usage alert (%)** set, the 5-hour window alerts at that level instead, as a plain usage alert. Also one when an account needs a new sign-in. |
 
-The plugin only reads: its worker runs `cswap status --json`, `cswap list --json` and `cswap config list --json`, without a shell, and nothing else. It never switches accounts or changes cswap's settings. The first two may ask Anthropic's usage API for a fresh reading when cswap's stored one is out of date. Output in any shape other than cswap's `schemaVersion` 1 shows as an error, not as old data.
+## Colors and alerts
+
+cswap's auto-switch moves away from an account when a window reaches its switch line. The plugin reads these lines from cswap:
+
+- The 5-hour line is the account's own (set with `cswap threshold`), else cswap's setting `autoswitch.threshold`, else 90%.
+- The weekly line is cswap's setting `autoswitch.weeklyThreshold`, else the 5-hour line.
+- A model group's window, such as Fable, has a line only when cswap's setting `autoswitch.model` names that group or is `all`.
+
+A window turns amber at its line and red at 95%. A window without a line stays neutral until it turns red at 95%. The status bar takes the strongest color of the active account's windows.
+
+The alert fires 5 points past the line, at most at 100%. Each window alerts once, and again only after its usage resets. To get the 5-hour alert at a level of your own, set the plugin setting **5-hour usage alert (%)**. It is empty by default.
+
+If the status bar reads `cswap: error`, hover it for the reason. `cswap was not found on PATH` means Orca cannot find the `cswap` command.
+
+## When an account needs a new sign-in
+
+When the saved sign-in of an account in cswap has expired, the plugin:
+
+- starts the status bar text with `Sign in #N`, where N is the account's number in cswap, and turns it amber (or keeps it red);
+- sends one desktop notification, and another only if the sign-in expires again later;
+- shows the command to run in that account's card.
+
+Run `cswap login N` in a terminal to sign in again. An account you paused with `cswap disable` still shows the command in its card. The status bar and the notification skip it while it is not the active one.
+
+## What the plugin runs
+
+Only `cswap status --json`, `cswap list --json` and `cswap config list --json`, without a shell. If `cswap status` or `cswap list` changes its output format (anything other than its `schemaVersion` 1), the plugin shows an error instead of old numbers. If only `cswap config list` does, the plugin still shows usage, with the switch lines it read last or, before any, the defaults above.
+
+When cswap's stored usage reading is out of date, `cswap status` and `cswap list` may ask Anthropic's usage API for a fresh one. They can also keep the stored one, for example while cswap waits to retry a failed request. The request to the usage API runs no model. There is one exception: if you turned on cswap's setting `usage.headerProbe`, cswap reads a setup-token account's usage from a 1-token model request instead. With `usage.fableProbe` also on, it sends a second one to Fable. These requests count against that account's usage.
 
 ## Development
 
@@ -31,11 +68,11 @@ npm ci --ignore-scripts
 orca plugin dev load .
 ```
 
-`orca plugin dev load .` loads this folder into Orca as a development plugin. [AGENTS.md](https://github.com/CedarLoom/orca-cswap/blob/main/AGENTS.md) lists the checks a change passes.
+The second command loads this folder into Orca as a plugin under development. [AGENTS.md](https://github.com/CedarLoom/orca-cswap/blob/main/AGENTS.md) lists the checks a change must pass.
 
 ## Issues
 
-Work is tracked in the [issues](https://github.com/CedarLoom/orca-cswap/issues) of this repository.
+Bugs and plans are tracked in the [issues](https://github.com/CedarLoom/orca-cswap/issues) of this repository.
 
 ## License
 
