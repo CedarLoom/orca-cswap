@@ -51,5 +51,15 @@
     {
       "kind": "storage:own"
     }
+  ],
+  "cover": {
+    "path": "docs/images/cswap-panel-wide.png",
+    "alt": "The orca-cswap panel listing three Claude accounts with their plan and usage gauges"
+  },
+  "screenshots": [
+    {
+      "path": "docs/images/cswap-panel-wide.png",
+      "alt": "The orca-cswap panel listing three Claude accounts with their plan and usage gauges"
+    }
   ]
 }
