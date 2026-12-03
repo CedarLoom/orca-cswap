@@ -1,5 +1,5 @@
 // The usage windows of an account as the panel, the status bar and the alert name and color them.
-import type { Account, UsageWindow } from './cswap-json'
+import type { Account, AutoSwitchConfig, UsageWindow } from './cswap-json'
 
 /** At or above this percent a window shows as danger, whatever the alert threshold. */
 const DANGER_PCT = 95
@@ -35,6 +35,19 @@ export function windowsOf(account: Account): NamedWindow[] {
  * for the rest; `models`: `autoswitch.model`, lowercased, the model groups whose window binds the move.
  */
 export type SwitchLines = { fiveHour: number; weekly: number; models: readonly string[] }
+
+/** cswap's default `autoswitch.threshold`; `autoswitch.weeklyThreshold` has none and follows it. */
+const DEFAULT_LINE = 90
+
+/**
+ * cswap's lines for one account, as its engine resolves them: `own` (the account's `cswap threshold`)
+ * replaces `autoswitch.threshold`, and the weekly windows follow that line while no weekly line is set.
+ * `config`: null when cswap's settings could not be read.
+ */
+export function linesOf(own: number | null, config: AutoSwitchConfig | null): SwitchLines {
+  const fiveHour = own ?? config?.threshold ?? DEFAULT_LINE
+  return { fiveHour, weekly: config?.weeklyThreshold ?? fiveHour, models: config?.models ?? [] }
+}
 
 /** cswap moves on the 5-hour and weekly windows, and on a model group's only when `autoswitch.model` names it or is `all`. */
 export function isWatched(window: NamedWindow, lines: SwitchLines): boolean {

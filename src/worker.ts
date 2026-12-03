@@ -7,7 +7,7 @@ import { createCswapRunner, type RunCswap } from './cswap-command'
 import { parseConfig, parseList, parseStatus, type Account, type ActiveAccount, type AutoSwitchConfig } from './cswap-json'
 import type { AccountsAnswer } from './protocol'
 import { alertThresholds, nextAlert, type AlertThresholds } from './usage-alert'
-import { highestTone, isWatched, paceText, percentText, resetText, windowsOf, type NamedWindow, type SwitchLines, type UsageTone } from './usage-windows'
+import { highestTone, isWatched, linesOf, paceText, percentText, resetText, windowsOf, type NamedWindow, type SwitchLines, type UsageTone } from './usage-windows'
 
 const STATUS_ITEM = 'cswap-usage'
 const THRESHOLD_SETTING = 'usageThreshold'
@@ -32,7 +32,7 @@ function message(error: unknown): string {
 async function readOverride(orca: OrcaWorkerApi): Promise<number | null> {
   const value = await orca.settings.get(THRESHOLD_SETTING)
   if (value === undefined || value === null) return null
-  if (typeof value !== 'number') throw new Error(`The ${THRESHOLD_SETTING} setting is not a number`)
+  if (typeof value !== 'number' || !(value >= 1 && value <= 100)) throw new Error(`The ${THRESHOLD_SETTING} setting is not a number from 1 to 100`)
   return value
 }
 
@@ -53,11 +53,6 @@ function configReader(orca: OrcaWorkerApi, run: RunCswap): ConfigReader {
     }
     return last
   }
-}
-
-async function readThresholds(orca: OrcaWorkerApi, readConfig: ConfigReader): Promise<AlertThresholds> {
-  const override = await readOverride(orca)
-  return alertThresholds(await readConfig(), override)
 }
 
 function windowLine(window: NamedWindow): string {
@@ -156,18 +151,27 @@ async function alertOnCrossing(orca: OrcaWorkerApi, active: ActiveAccount, thres
   await Promise.all(windowsOf(account).map((window) => alertWindow(orca, account, window, thresholds)))
 }
 
+/** The active account's own cswap line: `cswap status` does not send it, its row of `cswap list` does. */
+function ownLine(active: ActiveAccount, accounts: readonly Account[]): number | null {
+  if (active.kind !== 'managed') return null
+  const { email, organizationUuid } = active.account
+  return accounts.find((account) => account.email === email && account.organizationUuid === organizationUuid)?.threshold ?? null
+}
+
 async function refreshStatus(orca: OrcaWorkerApi, { run, now }: WorkerDeps, readConfig: ConfigReader): Promise<void> {
   let active: ActiveAccount
-  let thresholds: AlertThresholds
+  let override: number | null
+  let config: AutoSwitchConfig | null
   try {
     active = parseStatus(await run('status'), now())
-    thresholds = await readThresholds(orca, readConfig)
+    override = await readOverride(orca)
+    config = await readConfig()
   } catch (error) {
     const tooltip = clip(message(error), MAX_TOOLTIP)
     await orca.host.call('statusBar.update', { id: STATUS_ITEM, icon: 'gauge', text: 'cswap: error', tone: 'danger', tooltip })
     return
   }
-  let view = activeView(active, thresholds.lines)
+  let listError: string | null = null
   // Without the list, the active account's own `relogin_required` from `cswap status` still warns,
   // and a renewed one still clears its notified marker.
   let accounts: Account[] = active.kind === 'managed' ? [active.account] : []
@@ -181,8 +185,12 @@ async function refreshStatus(orca: OrcaWorkerApi, { run, now }: WorkerDeps, read
     accounts = parseList(await run('list'), now()).filter((account) => account.active || !account.disabled || !account.loginExpired)
     expired = accounts.filter((account) => account.loginExpired)
   } catch (error) {
-    view = { ...view, tooltip: `Sign-ins not checked: ${message(error)}\n${view.tooltip}` }
+    listError = message(error)
   }
+  // Without the list, the active account's own line is unknown and cswap's global one stands in.
+  const thresholds = alertThresholds(linesOf(ownLine(active, accounts), config), override)
+  let view = activeView(active, thresholds.lines)
+  if (listError !== null) view = { ...view, tooltip: `Sign-ins not checked: ${listError}\n${view.tooltip}` }
   await showStatus(orca, view, expired)
   await alertOnCrossing(orca, active, thresholds)
   await Promise.all(accounts.map((account) => notifySignIn(orca, account)))
@@ -193,8 +201,10 @@ async function listAccounts(orca: OrcaWorkerApi, { run, now }: WorkerDeps, readC
     const list = await run('list')
     const fetchedAt = now()
     const accounts = parseList(list, fetchedAt)
-    const { fiveHour, lines } = await readThresholds(orca, readConfig)
-    return { ok: true, accounts, threshold: fiveHour, lines, fetchedAt }
+    const override = await readOverride(orca)
+    const config = await readConfig()
+    const { fiveHour } = alertThresholds(linesOf(accounts.find((account) => account.active)?.threshold ?? null, config), override)
+    return { ok: true, accounts, threshold: fiveHour, config, fetchedAt }
   } catch (error) {
     return { ok: false, error: message(error) }
   }

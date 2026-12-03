@@ -1,7 +1,7 @@
 // The parser of cswap's schema-v1 JSON, on recorded output.
 import { assert, test } from 'orca/testing'
-import { ERROR_ENVELOPE, LIST, NOW, STATUS_EXPIRED, STATUS_NONE, STATUS_UNMANAGED, statusManaged } from './cswap-fixtures'
-import { parseList, parseStatus } from './cswap-json'
+import { autoSwitchConfig, ERROR_ENVELOPE, LIST, NOW, STATUS_EXPIRED, STATUS_NONE, STATUS_UNMANAGED, statusManaged } from './cswap-fixtures'
+import { parseConfig, parseList, parseStatus } from './cswap-json'
 
 const NO_PACE = { aheadOfPace: null, projectedExhaustionAt: null, willLastToReset: null }
 const UNKNOWN = { pct: null, countdown: null, clock: null, ...NO_PACE }
@@ -21,7 +21,8 @@ void test('reads the active account from cswap status --json', () => {
       scoped: [{ name: 'Fable', pct: 18, countdown: '3d 14h', clock: 'Sat 08:00', aheadOfPace: false, projectedExhaustionAt: null, willLastToReset: true }],
       plan: null,
       loginExpired: false,
-      disabled: false
+      disabled: false,
+      threshold: null
     }
   })
   assert.deepEqual(parseStatus(STATUS_EXPIRED, NOW), {
@@ -38,7 +39,8 @@ void test('reads the active account from cswap status --json', () => {
       scoped: [],
       plan: null,
       loginExpired: false,
-      disabled: false
+      disabled: false,
+      threshold: null
     }
   })
   assert.deepEqual(parseStatus(STATUS_UNMANAGED, NOW), { kind: 'unmanaged', email: 'other@example.com' })
@@ -64,6 +66,17 @@ void test('reads the weekly and scoped windows, the plan and the login expiry fr
   assert.equal(parseList(LIST, Date.parse('2026-11-30T08:59:59Z'))[0]?.loginExpired, false)
   // cswap's own verdict counts whatever the time.
   assert.equal(parseList(LIST.replace('"token_expired"', '"relogin_required"'), 0)[0]?.loginExpired, true)
+})
+
+/** The accounts' own switch lines when account 2 of LIST has `line`. */
+function withLine(line: number): (number | null)[] {
+  return parseList(LIST.replace('"number": 2,', `"number": 2, "threshold": ${line},`), NOW).map((account) => account.threshold)
+}
+
+void test('reads the switch lines of cswap, a percent outside 0 to 100 as unset', () => {
+  assert.deepEqual(withLine(85), [null, 85, null])
+  assert.deepEqual(withLine(150), [null, null, null])
+  assert.deepEqual(parseConfig(autoSwitchConfig(-5, 120, 'Opus, Fable')), { threshold: null, weeklyThreshold: null, models: ['opus', 'fable'] })
 })
 
 void test('refuses an unknown shape instead of reading part of it', () => {

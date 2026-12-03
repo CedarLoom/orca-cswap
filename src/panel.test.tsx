@@ -9,13 +9,13 @@ const ACCOUNTS: AccountsAnswer = {
   ok: true,
   accounts: parseList(LIST, NOW),
   threshold: 95,
-  lines: { fiveHour: 90, weekly: 95, models: [] },
+  config: { threshold: 90, weeklyThreshold: null, models: [] },
   fetchedAt: NOW
 }
 
 void test('tones each gauge by cswap line for its window, and a model group only when cswap moves on it', async () => {
   // Account 2 of LIST: 5 hours 42%, week 61%, Fable 92%; autoswitch.model names no model group.
-  const answer: AccountsAnswer = { ...ACCOUNTS, threshold: 45, lines: { fiveHour: 40, weekly: 60, models: [] } }
+  const answer: AccountsAnswer = { ...ACCOUNTS, threshold: 45, config: { threshold: 40, weeklyThreshold: 60, models: [] } }
   const host = mockHost({ requests: { 'cswap.accounts': () => answer } })
   const view = await mount(panel, { host })
   const toneOf = (percent: string): unknown => view.find({ type: 'Text', text: percent })?.props['tone']

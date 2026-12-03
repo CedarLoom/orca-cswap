@@ -9,8 +9,8 @@ async function idle(): Promise<void> {}
 /** `cswap list --json` with no accounts, for the tests that are not about the list. */
 const NO_ACCOUNTS = '{"schemaVersion": 1, "activeAccountNumber": null, "accounts": []}'
 
-/** cswap's defaults: auto-switch at 90% of 5 hours and 95% of a week. */
-const CONFIG = autoSwitchConfig(90, 95)
+/** cswap's defaults: auto-switch at 90% of 5 hours, and of a week while no weekly line is set. */
+const CONFIG = autoSwitchConfig(90, null)
 
 /** A worker whose cswap answers from `output`; `poll()` runs one timer tick. `usageThreshold`: the setting, unset when null. */
 async function start(output: Record<CswapQuery, string>, usageThreshold: number | null = 80) {
@@ -82,9 +82,9 @@ void test('shows the active account and every usage window in the status bar, to
 })
 
 void test('notifies once per crossing of the threshold in each window, not on every refresh', async () => {
-  // The setting puts the 5-hour alert at 80, cswap's weekly line puts the weekly ones at 80, and
+  // The setting puts the 5-hour alert at 80, cswap's weekly line of 75 puts the weekly ones at 80, and
   // autoswitch.model makes Fable's window bind the move.
-  const output = { status: statusManaged(42), list: NO_ACCOUNTS, config: autoSwitchConfig(90, 80, 'Opus, Fable') }
+  const output = { status: statusManaged(42), list: NO_ACCOUNTS, config: autoSwitchConfig(90, 75, 'Opus, Fable') }
   const { host, mounted, poll } = await start(output)
   // One tick at a time: each reads the alert state the previous one stored.
   const pollWith = async (status: string): Promise<void> => {
@@ -143,12 +143,27 @@ void test('caps the derived 5-hour alert at 100', async () => {
   assert.deepEqual(alerts, ['Auto-switch did not switch: Session, 5 hours at 100%'])
 })
 
-void test('alerts once when the weekly usage reaches cswap weekly line', async () => {
-  const alerts = await alertsAfter(CONFIG, null, [statusManaged(42, 94), statusManaged(42, 95), statusManaged(42, 96)])
-  assert.deepEqual(alerts, ['Auto-switch did not switch: Week, all models at 95%'])
+void test('alerts once when the weekly usage passes cswap weekly line plus 5', async () => {
+  const alerts = await alertsAfter(autoSwitchConfig(90, 85), null, [statusManaged(42, 85), statusManaged(42, 89), statusManaged(42, 90), statusManaged(42, 91)])
+  assert.deepEqual(alerts, ['Auto-switch did not switch: Week, all models at 90%'])
 })
 
-void test('falls back to 95 when cswap settings cannot be read', async () => {
+void test('alerts at the active account own cswap line plus 5, which the weekly window follows without a weekly line', async () => {
+  // cswap status does not carry the account's own line; its row in cswap list does.
+  const list = LIST.replace('"number": 2,', '"number": 2, "threshold": 60,')
+  const output = { status: statusManaged(64, 64), list, config: CONFIG }
+  const { host, mounted, poll } = await start(output, null)
+  output.status = statusManaged(66, 66)
+  await poll()
+  // Account 1 of LIST also gets its sign-in notification, which this test is not about.
+  assert.deepEqual(
+    notified(host).filter((title) => title.startsWith('Auto-switch')),
+    ['Auto-switch did not switch: Session, 5 hours at 66%', 'Auto-switch did not switch: Week, all models at 66%']
+  )
+  await mounted.deactivate()
+})
+
+void test('falls back to cswap default line plus 5 when cswap settings cannot be read', async () => {
   const alerts = await alertsAfter('Usage: cswap [-h]', null, [statusManaged(94), statusManaged(95)])
   assert.deepEqual(alerts, ['Auto-switch did not switch: Session, 5 hours at 95%'])
 })

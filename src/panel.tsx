@@ -28,6 +28,7 @@ import type { Account } from './cswap-json'
 import type { AccountsAnswer } from './protocol'
 import {
   highestTone,
+  linesOf,
   percentText,
   runsOutAt,
   toneOf,
@@ -159,7 +160,7 @@ function Body({ current }: { current: AccountsAnswer | null }) {
   if (current.accounts.length === 0) {
     return <EmptyState title="No accounts" description="cswap manages no Claude accounts yet." />
   }
-  return current.accounts.map((account) => <AccountCard key={String(account.number)} account={account} lines={current.lines} />)
+  return current.accounts.map((account) => <AccountCard key={String(account.number)} account={account} lines={linesOf(account.threshold, current.config)} />)
 }
 
 function Subtitle({ current }: { current: AccountsAnswer | null }) {

@@ -4,20 +4,26 @@ import { defineCheck } from 'orca/testing'
 import { LIST, NOW } from './cswap-fixtures'
 import { parseList } from './cswap-json'
 
-/** cswap's defaults: 90 for 5 hours, 95 for the week, no model group binding the move. */
-const DEFAULT_LINES = { fiveHour: 90, weekly: 95, models: [] }
+/** cswap's defaults: 90 for 5 hours, no weekly line of its own, no model group binding the move. */
+const DEFAULT_CONFIG = { threshold: 90, weeklyThreshold: null, models: [] }
 
 export default defineCheck({
   accounts: {
-    requests: { 'cswap.accounts': () => ({ ok: true, accounts: parseList(LIST, NOW), threshold: 95, lines: DEFAULT_LINES, fetchedAt: NOW }) }
+    requests: { 'cswap.accounts': () => ({ ok: true, accounts: parseList(LIST, NOW), threshold: 95, config: DEFAULT_CONFIG, fetchedAt: NOW }) }
   },
   'low-lines': {
     requests: {
-      'cswap.accounts': () => ({ ok: true, accounts: parseList(LIST, NOW), threshold: 45, lines: { fiveHour: 40, weekly: 50, models: ['fable'] }, fetchedAt: NOW })
+      'cswap.accounts': () => ({
+        ok: true,
+        accounts: parseList(LIST, NOW),
+        threshold: 45,
+        config: { threshold: 40, weeklyThreshold: 50, models: ['fable'] },
+        fetchedAt: NOW
+      })
     }
   },
   empty: {
-    requests: { 'cswap.accounts': () => ({ ok: true, accounts: [], threshold: 95, lines: DEFAULT_LINES, fetchedAt: NOW }) }
+    requests: { 'cswap.accounts': () => ({ ok: true, accounts: [], threshold: 95, config: DEFAULT_CONFIG, fetchedAt: NOW }) }
   },
   error: {
     requests: { 'cswap.accounts': () => ({ ok: false, error: 'cswap was not found on PATH' }) }
