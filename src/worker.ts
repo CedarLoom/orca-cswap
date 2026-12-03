@@ -151,14 +151,17 @@ async function alertOnCrossing(orca: OrcaWorkerApi, active: ActiveAccount, thres
   await Promise.all(windowsOf(account).map((window) => alertWindow(orca, account, window, thresholds)))
 }
 
-/** The active account's own cswap line: `cswap status` does not send it, its row of `cswap list` does. */
-function ownLine(active: ActiveAccount, accounts: readonly Account[]): number | null {
-  if (active.kind !== 'managed') return null
-  const { email, organizationUuid } = active.account
-  return accounts.find((account) => account.email === email && account.organizationUuid === organizationUuid)?.threshold ?? null
+/**
+ * Each account's own cswap line at the last good `cswap list`, by e-mail and organization: `cswap status`
+ * does not send it, and a failed list must not move the alert points.
+ */
+type OwnLines = Map<string, number | null>
+
+function accountKey(account: Account): string {
+  return `${account.email}:${account.organizationUuid}`
 }
 
-async function refreshStatus(orca: OrcaWorkerApi, { run, now }: WorkerDeps, readConfig: ConfigReader): Promise<void> {
+async function refreshStatus(orca: OrcaWorkerApi, { run, now }: WorkerDeps, readConfig: ConfigReader, ownLines: OwnLines): Promise<void> {
   let active: ActiveAccount
   let override: number | null
   let config: AutoSwitchConfig | null
@@ -182,13 +185,16 @@ async function refreshStatus(orca: OrcaWorkerApi, { run, now }: WorkerDeps, read
   try {
     // A disabled account is held out of rotation on purpose: no warning for it unless it is in use.
     // A healthy one stays in, so its notified marker is cleared.
-    accounts = parseList(await run('list'), now()).filter((account) => account.active || !account.disabled || !account.loginExpired)
+    const listed = parseList(await run('list'), now())
+    for (const account of listed) ownLines.set(accountKey(account), account.threshold)
+    accounts = listed.filter((account) => account.active || !account.disabled || !account.loginExpired)
     expired = accounts.filter((account) => account.loginExpired)
   } catch (error) {
     listError = message(error)
   }
-  // Without the list, the active account's own line is unknown and cswap's global one stands in.
-  const thresholds = alertThresholds(linesOf(ownLine(active, accounts), config), override)
+  // Before the first good list, cswap's global line stands in for the account's own.
+  const own = active.kind === 'managed' ? (ownLines.get(accountKey(active.account)) ?? null) : null
+  const thresholds = alertThresholds(linesOf(own, config), override)
   let view = activeView(active, thresholds.lines)
   if (listError !== null) view = { ...view, tooltip: `Sign-ins not checked: ${listError}\n${view.tooltip}` }
   await showStatus(orca, view, expired)
@@ -215,9 +221,10 @@ export function createWorker(deps: WorkerDeps) {
   return {
     activate: async (orca: OrcaWorkerApi): Promise<void> => {
       const readConfig = configReader(orca, deps.run)
+      const ownLines: OwnLines = new Map()
       orca.panels.handle('cswap.accounts', () => listAccounts(orca, deps, readConfig))
       const poll = (): Promise<void> =>
-        refreshStatus(orca, deps, readConfig).catch((error: unknown) => orca.log(`Status refresh failed: ${message(error)}`))
+        refreshStatus(orca, deps, readConfig, ownLines).catch((error: unknown) => orca.log(`Status refresh failed: ${message(error)}`))
       stop = deps.every(POLL_MS, poll)
       await poll()
     },

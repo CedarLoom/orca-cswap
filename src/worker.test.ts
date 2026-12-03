@@ -163,6 +163,21 @@ void test('alerts at the active account own cswap line plus 5, which the weekly 
   await mounted.deactivate()
 })
 
+void test('keeps the active account own cswap line when one read of cswap list fails', async () => {
+  const list = LIST.replace('"number": 2,', '"number": 2, "threshold": 60,')
+  const output = { status: statusManaged(70), list, config: CONFIG }
+  const { host, mounted, poll } = await start(output, null)
+  output.list = 'Usage: cswap [-h]'
+  await poll()
+  output.list = list
+  await poll()
+  assert.deepEqual(
+    notified(host).filter((title) => title.startsWith('Auto-switch')),
+    ['Auto-switch did not switch: Session, 5 hours at 70%']
+  )
+  await mounted.deactivate()
+})
+
 void test('falls back to cswap default line plus 5 when cswap settings cannot be read', async () => {
   const alerts = await alertsAfter('Usage: cswap [-h]', null, [statusManaged(94), statusManaged(95)])
   assert.deepEqual(alerts, ['Auto-switch did not switch: Session, 5 hours at 95%'])

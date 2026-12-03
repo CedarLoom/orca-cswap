@@ -31,7 +31,7 @@ export function windowsOf(account: Account): NamedWindow[] {
 }
 
 /**
- * cswap's move-away lines in percent: `autoswitch.threshold` for 5 hours, `autoswitch.weeklyThreshold`
+ * cswap's move-away lines of one account in percent (see `linesOf`): `fiveHour` for 5 hours, `weekly`
  * for the rest; `models`: `autoswitch.model`, lowercased, the model groups whose window binds the move.
  */
 export type SwitchLines = { fiveHour: number; weekly: number; models: readonly string[] }
