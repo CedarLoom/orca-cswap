@@ -1,4 +1,5 @@
-// The only commands the plugin runs: `cswap status --json` and `cswap list --json`, without a shell.
+// The only commands the plugin runs: `cswap status --json`, `cswap list --json` and
+// `cswap config list --json`, without a shell.
 import type { ExecFileException } from 'node:child_process'
 
 /** The one call shape of `execFile` from node:child_process the runner makes; tests pass a fake. */
@@ -9,7 +10,7 @@ export type ExecFile = (
   callback: (error: ExecFileException | null, stdout: string, stderr: string) => void
 ) => unknown
 
-export type CswapQuery = 'status' | 'list'
+export type CswapQuery = 'status' | 'list' | 'config'
 
 /** Runs one read-only cswap query and resolves with its stdout. */
 export type RunCswap = (query: CswapQuery) => Promise<string>
@@ -25,6 +26,8 @@ function argumentsFor(query: string): readonly string[] {
       return ['status', '--json']
     case 'list':
       return ['list', '--json']
+    case 'config':
+      return ['config', 'list', '--json']
     default:
       throw new Error(`cswap ${query} is not an allowed command`)
   }

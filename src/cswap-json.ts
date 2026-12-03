@@ -44,6 +44,8 @@ export type Account = {
   loginExpired: boolean
   /** Held out of auto-rotation with `cswap disable`; cswap sends the flag only when it is set. */
   disabled: boolean
+  /** Its own switch line (`cswap threshold`), in place of `autoswitch.threshold`; null on that one. Only `cswap list` sends it. */
+  threshold: number | null
 }
 
 export type ActiveAccount =
@@ -74,6 +76,7 @@ const isString = (value: unknown): value is string => typeof value === 'string'
 const isBoolean = (value: unknown): value is boolean => typeof value === 'boolean'
 const isNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
 const isInteger = (value: unknown): value is number => Number.isInteger(value)
+const isPercent = (value: unknown): value is number => isNumber(value) && value >= 0 && value <= 100
 
 /** Parses the text and checks the envelope; an error envelope throws its message. */
 function readPayload(text: string): JsonObject {
@@ -152,7 +155,8 @@ function readAccount(row: JsonObject, active: boolean, now: number): Account {
     scoped: readScoped(usage['scoped']),
     plan: readPlan(row['plan']),
     loginExpired: isLoginExpired(row, usageStatus, now),
-    disabled: row['disabled'] === true
+    disabled: row['disabled'] === true,
+    threshold: optional(row['threshold'], isPercent)
   }
 }
 
@@ -165,6 +169,33 @@ export function parseStatus(text: string, now: number): ActiveAccount {
     return { kind: 'managed', account: readAccount(active, true, now) }
   }
   return { kind: 'unmanaged', email: field(active, 'email', isString, 'a string') }
+}
+
+/** cswap's auto-switch lines in percent; null where a setting is missing, unset or not a percent. */
+export type AutoSwitchConfig = {
+  /** `autoswitch.threshold`: the 5-hour line (and every window's, without a weekly one). */
+  threshold: number | null
+  /** `autoswitch.weeklyThreshold`: the line of the weekly and per-model windows. */
+  weeklyThreshold: number | null
+  /** `autoswitch.model`, lowercased: the model groups whose weekly window also binds the move; `all` for every one. */
+  models: string[]
+}
+
+/** Reads the auto-switch lines from `cswap config list --json`. */
+export function parseConfig(text: string): AutoSwitchConfig {
+  const settings = readPayload(text)['settings']
+  if (!Array.isArray(settings)) fail('settings is not a list')
+  const valueOf = (key: string): unknown => {
+    const entry: unknown = settings.find((setting: unknown) => isObject(setting) && setting['key'] === key)
+    return isObject(entry) ? entry['value'] : null
+  }
+  // cswap's own split (`parse_model_names`): comma-separated, trimmed, matched case-insensitively.
+  const model = optional(valueOf('autoswitch.model'), isString) ?? ''
+  return {
+    threshold: optional(valueOf('autoswitch.threshold'), isPercent),
+    weeklyThreshold: optional(valueOf('autoswitch.weeklyThreshold'), isPercent),
+    models: model.split(',').flatMap((name) => (name.trim() === '' ? [] : [name.trim().toLowerCase()]))
+  }
 }
 
 /** `now`: milliseconds since the epoch, to tell whether a login has expired. */

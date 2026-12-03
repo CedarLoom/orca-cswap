@@ -4,21 +4,28 @@ import { defineCheck } from 'orca/testing'
 import { LIST, NOW } from './cswap-fixtures'
 import { parseList } from './cswap-json'
 
+/** cswap's defaults: 90 for 5 hours, no weekly line of its own, no model group binding the move. */
+const DEFAULT_CONFIG = { threshold: 90, weeklyThreshold: null, models: [] }
+
 export default defineCheck({
   accounts: {
-    settings: { usageThreshold: 80 },
-    requests: { 'cswap.accounts': () => ({ ok: true, accounts: parseList(LIST, NOW), threshold: 80, fetchedAt: NOW }) }
+    requests: { 'cswap.accounts': () => ({ ok: true, accounts: parseList(LIST, NOW), threshold: 95, config: DEFAULT_CONFIG, fetchedAt: NOW }) }
   },
-  'low-threshold': {
-    settings: { usageThreshold: 40 },
-    requests: { 'cswap.accounts': () => ({ ok: true, accounts: parseList(LIST, NOW), threshold: 40, fetchedAt: NOW }) }
+  'low-lines': {
+    requests: {
+      'cswap.accounts': () => ({
+        ok: true,
+        accounts: parseList(LIST, NOW),
+        threshold: 45,
+        config: { threshold: 40, weeklyThreshold: 50, models: ['fable'] },
+        fetchedAt: NOW
+      })
+    }
   },
   empty: {
-    settings: { usageThreshold: 80 },
-    requests: { 'cswap.accounts': () => ({ ok: true, accounts: [], threshold: 80, fetchedAt: NOW }) }
+    requests: { 'cswap.accounts': () => ({ ok: true, accounts: [], threshold: 95, config: DEFAULT_CONFIG, fetchedAt: NOW }) }
   },
   error: {
-    settings: { usageThreshold: 80 },
     requests: { 'cswap.accounts': () => ({ ok: false, error: 'cswap was not found on PATH' }) }
   }
 })

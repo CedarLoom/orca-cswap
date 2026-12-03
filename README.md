@@ -4,6 +4,8 @@ This plugin for [Orca](https://github.com/stablyai/orca), an app for running cod
 
 It only reads. It never switches accounts.
 
+![The orca-cswap panel in Orca: three Claude accounts with their plans (Max 5x, Team) and a usage gauge for the 5-hour, weekly and Fable windows, one account highlighted amber near its weekly limit and the active one marked](docs/images/cswap-panel-wide.png)
+
 ## Install
 
 You need:

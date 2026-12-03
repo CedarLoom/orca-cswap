@@ -47,6 +47,21 @@ export function statusManaged(fiveHour: number, sevenDay = 31, fable = 18): stri
   })
 }
 
+/** `cswap config list --json` with these auto-switch lines and `autoswitch.model`, among other settings; null leaves a setting unset. */
+export function autoSwitchConfig(threshold: number, weeklyThreshold: number | null, model: string | null = null): string {
+  return JSON.stringify({
+    schemaVersion: 1,
+    path: '/home/example/.claude-swap-backup/settings.json',
+    settings: [
+      { key: 'autoswitch.threshold', value: threshold, isSet: false },
+      { key: 'autoswitch.weeklyThreshold', value: weeklyThreshold, isSet: weeklyThreshold !== null },
+      { key: 'autoswitch.intervalSeconds', value: 60.0, isSet: false },
+      { key: 'autoswitch.model', value: model, isSet: model !== null },
+      { key: 'ui.theme', value: 'auto', isSet: false }
+    ]
+  })
+}
+
 export const STATUS_EXPIRED = JSON.stringify({
   schemaVersion: 1,
   active: {
