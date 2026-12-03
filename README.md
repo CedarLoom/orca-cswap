@@ -57,9 +57,9 @@ Run `cswap login N` in a terminal to sign in again. An account you paused with `
 
 ## What the plugin runs
 
-Only `cswap status --json`, `cswap list --json` and `cswap config list --json`, without a shell. If cswap changes its output format (anything other than its `schemaVersion` 1), the plugin shows an error instead of old numbers.
+Only `cswap status --json`, `cswap list --json` and `cswap config list --json`, without a shell. If `cswap status` or `cswap list` changes its output format (anything other than its `schemaVersion` 1), the plugin shows an error instead of old numbers. If only `cswap config list` does, the plugin still shows usage, with the switch lines it read last or, before any, the defaults above.
 
-When cswap's stored usage reading is out of date, `cswap status` and `cswap list` ask Anthropic's usage API for a fresh one. That request runs no model. There is one exception: if you turned on cswap's setting `usage.headerProbe`, cswap reads a setup-token account's usage from a 1-token model request instead. With `usage.fableProbe` also on, it sends a second one to Fable. These requests count against that account's usage.
+When cswap's stored usage reading is out of date, `cswap status` and `cswap list` may ask Anthropic's usage API for a fresh one. They can also keep the stored one, for example while cswap waits to retry a failed request. The request to the usage API runs no model. There is one exception: if you turned on cswap's setting `usage.headerProbe`, cswap reads a setup-token account's usage from a 1-token model request instead. With `usage.fableProbe` also on, it sends a second one to Fable. These requests count against that account's usage.
 
 ## Development
 
