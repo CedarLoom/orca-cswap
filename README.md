@@ -29,7 +29,7 @@ Claude limits how much each account may use in a window of time: one window of 5
 | --- | --- |
 | Status bar, at the bottom of Orca | The active account and the percent used per window, such as `work: 5h 40%, Week 12%`. The account shows by its cswap alias, else its e-mail address. It updates once a minute. Hover for each window's reset time. For a weekly window, it also tells whether the usage lasts until then at the current rate. |
 | Panel | One card per account in cswap: its plan, a bar per window with the time to reset, and the active account marked. Press Refresh to read again. |
-| Notifications | A desktop notification when auto-switch did not switch: the active account is still in use 5 points past cswap's switch line for a window. |
+| Notifications | A desktop notification when auto-switch did not switch: the active account is still in use 5 points past cswap's switch line for a window. With the plugin setting **5-hour usage alert (%)** set, the 5-hour window alerts at that level instead, as a plain usage alert. Also one when an account needs a new sign-in. |
 
 ## Colors and alerts
 
