@@ -1,5 +1,5 @@
 // The usage windows of an account as the panel, the status bar and the alert name and color them.
-import type { Account, UsageWindow } from './cswap-json'
+import type { Account, AutoSwitchConfig, UsageWindow } from './cswap-json'
 
 /** At or above this percent a window shows as danger, whatever the alert threshold. */
 const DANGER_PCT = 95
@@ -30,17 +30,44 @@ export function windowsOf(account: Account): NamedWindow[] {
   ]
 }
 
-/** Warning from `threshold` on, danger from 95 on; unknown usage is neutral. */
-export function toneOf(pct: number | null, threshold: number): UsageTone {
-  if (pct === null) return 'neutral'
-  if (pct >= DANGER_PCT) return 'danger'
-  return pct >= threshold ? 'warning' : 'neutral'
+/**
+ * cswap's move-away lines of one account in percent (see `linesOf`): `fiveHour` for 5 hours, `weekly`
+ * for the rest; `models`: `autoswitch.model`, lowercased, the model groups whose window binds the move.
+ */
+export type SwitchLines = { fiveHour: number; weekly: number; models: readonly string[] }
+
+/** cswap's default `autoswitch.threshold`; `autoswitch.weeklyThreshold` has none and follows it. */
+const DEFAULT_LINE = 90
+
+/**
+ * cswap's lines for one account, as its engine resolves them: `own` (the account's `cswap threshold`)
+ * replaces `autoswitch.threshold`, and the weekly windows follow that line while no weekly line is set.
+ * `config`: null when cswap's settings could not be read.
+ */
+export function linesOf(own: number | null, config: AutoSwitchConfig | null): SwitchLines {
+  const fiveHour = own ?? config?.threshold ?? DEFAULT_LINE
+  return { fiveHour, weekly: config?.weeklyThreshold ?? fiveHour, models: config?.models ?? [] }
 }
 
-/** The highest known percent of `windows`; null when none is known. */
-export function highestPct(windows: readonly NamedWindow[]): number | null {
-  const known = windows.flatMap((window) => (window.usage.pct === null ? [] : [window.usage.pct]))
-  return known.length === 0 ? null : Math.max(...known)
+/** cswap moves on the 5-hour and weekly windows, and on a model group's only when `autoswitch.model` names it or is `all`. */
+export function isWatched(window: NamedWindow, lines: SwitchLines): boolean {
+  return window.kind !== 'scoped' || lines.models.includes('all') || lines.models.includes(window.short.toLowerCase())
+}
+
+/** Warning from cswap's line on for a window it moves on, danger from 95 on; unknown usage is neutral. */
+export function toneOf(window: NamedWindow, lines: SwitchLines): UsageTone {
+  const pct = window.usage.pct
+  if (pct === null) return 'neutral'
+  if (pct >= DANGER_PCT) return 'danger'
+  if (!isWatched(window, lines)) return 'neutral'
+  return pct >= (window.kind === 'session' ? lines.fiveHour : lines.weekly) ? 'warning' : 'neutral'
+}
+
+const TONE_RANK: Record<UsageTone, number> = { neutral: 0, warning: 1, danger: 2 }
+
+/** The strongest tone among `windows`. */
+export function highestTone(windows: readonly NamedWindow[], lines: SwitchLines): UsageTone {
+  return windows.map((window) => toneOf(window, lines)).reduce<UsageTone>((top, tone) => (TONE_RANK[tone] > TONE_RANK[top] ? tone : top), 'neutral')
 }
 
 export function percentText(pct: number | null): string {

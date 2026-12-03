@@ -5,7 +5,23 @@ import { parseList } from './cswap-json'
 import * as panel from './panel'
 import type { AccountsAnswer } from './protocol'
 
-const ACCOUNTS: AccountsAnswer = { ok: true, accounts: parseList(LIST, NOW), threshold: 80, fetchedAt: NOW }
+const ACCOUNTS: AccountsAnswer = {
+  ok: true,
+  accounts: parseList(LIST, NOW),
+  threshold: 95,
+  config: { threshold: 90, weeklyThreshold: null, models: [] },
+  fetchedAt: NOW
+}
+
+void test('tones each gauge by cswap line for its window, and a model group only when cswap moves on it', async () => {
+  // Account 2 of LIST: 5 hours 42%, week 61%, Fable 92%; autoswitch.model names no model group.
+  const answer: AccountsAnswer = { ...ACCOUNTS, threshold: 45, config: { threshold: 40, weeklyThreshold: 60, models: [] } }
+  const host = mockHost({ requests: { 'cswap.accounts': () => answer } })
+  const view = await mount(panel, { host })
+  const toneOf = (percent: string): unknown => view.find({ type: 'Text', text: percent })?.props['tone']
+  assert.deepEqual([toneOf('42%'), toneOf('61%'), toneOf('92%')], ['warning', 'warning', 'neutral'])
+  await view.unmount()
+})
 
 void test('draws a gauge per usage window of each account and replaces them with the error a refresh reports', async () => {
   let answer: AccountsAnswer = ACCOUNTS

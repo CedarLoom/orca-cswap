@@ -26,7 +26,18 @@ import {
 } from 'orca'
 import type { Account } from './cswap-json'
 import type { AccountsAnswer } from './protocol'
-import { highestPct, percentText, runsOutAt, toneOf, windowDetails, windowsOf, type NamedWindow, type WindowKind } from './usage-windows'
+import {
+  highestTone,
+  linesOf,
+  percentText,
+  runsOutAt,
+  toneOf,
+  windowDetails,
+  windowsOf,
+  type NamedWindow,
+  type SwitchLines,
+  type WindowKind
+} from './usage-windows'
 
 /** The worker's last answer; null while it loads. */
 const answer = atom<AccountsAnswer | null>(null)
@@ -47,9 +58,9 @@ export function setup(): void {
 const ICONS: Record<WindowKind, IconName> = { session: 'activity', week: 'calendar', scoped: 'star' }
 
 /** A progress ring is not in Orca's component set: a bar, with the percent and tone beside it. */
-function Gauge({ window, threshold }: { window: NamedWindow; threshold: number }) {
+function Gauge({ window, lines }: { window: NamedWindow; lines: SwitchLines }) {
   const { pct, countdown } = window.usage
-  const tone = toneOf(pct, threshold)
+  const tone = toneOf(window, lines)
   const tinted = tone !== 'neutral'
   return (
     <Box gap="xs" padding="xs" radius="md" border={tinted ? tone : false} background={tinted ? tone : 'none'}>
@@ -116,20 +127,20 @@ function RunOutNotes({ windows }: { windows: readonly NamedWindow[] }) {
   ))
 }
 
-function borderOf(account: Account, threshold: number, windows: readonly NamedWindow[]): Tone | true {
+function borderOf(account: Account, lines: SwitchLines, windows: readonly NamedWindow[]): Tone | true {
   if (account.active) return 'accent'
-  return toneOf(highestPct(windows), threshold) === 'neutral' ? true : 'warning'
+  return highestTone(windows, lines) === 'neutral' ? true : 'warning'
 }
 
-function AccountCard({ account, threshold }: { account: Account; threshold: number }) {
+function AccountCard({ account, lines }: { account: Account; lines: SwitchLines }) {
   const windows = windowsOf(account)
   return (
-    <Box border={borderOf(account, threshold, windows)} radius="lg" padding="sm" gap="sm" background="card">
+    <Box border={borderOf(account, lines, windows)} radius="lg" padding="sm" gap="sm" background="card">
       <AccountHeader account={account} />
       <LoginNotice account={account} />
       <Grid columns={3} gap="sm">
         {windows.map((window) => (
-          <Gauge key={window.id} window={window} threshold={threshold} />
+          <Gauge key={window.id} window={window} lines={lines} />
         ))}
       </Grid>
       <RunOutNotes windows={windows} />
@@ -149,14 +160,14 @@ function Body({ current }: { current: AccountsAnswer | null }) {
   if (current.accounts.length === 0) {
     return <EmptyState title="No accounts" description="cswap manages no Claude accounts yet." />
   }
-  return current.accounts.map((account) => <AccountCard key={String(account.number)} account={account} threshold={current.threshold} />)
+  return current.accounts.map((account) => <AccountCard key={String(account.number)} account={account} lines={linesOf(account.threshold, current.config)} />)
 }
 
 function Subtitle({ current }: { current: AccountsAnswer | null }) {
   if (current === null || !current.ok) return null
   return (
     <Text muted size="sm">
-      Updated <RelativeTime at={current.fetchedAt} />, alert at {percentText(current.threshold)}
+      Updated <RelativeTime at={current.fetchedAt} />, 5-hour alert at {percentText(current.threshold)}
     </Text>
   )
 }
