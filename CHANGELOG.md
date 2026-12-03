@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.0](https://github.com/CedarLoom/orca-cswap/compare/v0.1.0...v0.2.0) (2026-12-03)
+
+
+### Features
+
+* add a cover, screenshot, homepage and new icon to the plugin listing ([#29](https://github.com/CedarLoom/orca-cswap/issues/29)) ([3c4a1bf](https://github.com/CedarLoom/orca-cswap/commit/3c4a1bf541f43d79e28d507e846dcc64724986fc))
+* alert when auto-switch does not switch, at cswap's own lines ([#16](https://github.com/CedarLoom/orca-cswap/issues/16)) ([7f160c8](https://github.com/CedarLoom/orca-cswap/commit/7f160c89c89d1b50eedeb2603cd161d6faa16d7b))
+
 ## 0.1.0 (2026-12-02)
 
 
