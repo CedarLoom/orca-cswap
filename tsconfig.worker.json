@@ -4,5 +4,5 @@
     "lib": ["ES2022"],
     "types": ["node", "orca", "orca-host", "orca-services", "orca-worker"]
   },
-  "files": ["src/worker.ts", "src/account-pick.ts", "src/agent-launch.ts","src/cswap-command.ts", "src/cswap-json.ts", "src/usage-alert.ts", "src/protocol.ts", "src/usage-windows.ts"]
+  "files": ["src/worker.ts", "src/account-pick.ts", "src/agent-launch.ts", "src/cswap-command.ts", "src/cswap-json.ts", "src/usage-alert.ts", "src/protocol.ts", "src/usage-windows.ts"]
 }

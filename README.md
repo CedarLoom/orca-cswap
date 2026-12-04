@@ -51,9 +51,12 @@ The agent starts unchanged, on the active account, when:
 - the agent is not Claude Code;
 - Orca restores a saved session.
 
-`cswap run` starts an agent on the active account as plain `claude`. Such an agent follows a later switch of the active account. `cswap run` is an experimental command of cswap, and the `cswap` command must be on the PATH of Orca's terminals.
+`cswap run` is an experimental command of cswap, and the `cswap` command must be on the PATH of Orca's terminals. Know what it changes for the agent:
 
-The panel lists each agent under its account by its terminal title. It drops an agent when Orca no longer lists its terminal. An agent whose terminal Orca cannot list stays for 5 hours.
+- It runs Claude Code with a configuration folder of that account's own. The folder shares your settings, keybindings, `CLAUDE.md`, skills, commands, agents, rules and history with `~/.claude`, but keeps its own plugins and its own `.claude.json`. Claude Code plugins you installed and trusted folders may therefore differ in a pinned agent. A folder Orca trusts for its agents may ask for trust again.
+- On the active account it runs plain `claude`. Such an agent follows a later switch of the active account.
+
+The panel lists each agent under its account by its terminal title. An agent counts, and stays listed, while Orca lists its terminal, also after the agent exits in a terminal still open. An agent whose terminal Orca cannot list counts for 5 hours.
 
 ## Colors and alerts
 

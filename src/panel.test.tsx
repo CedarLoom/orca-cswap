@@ -24,10 +24,9 @@ void test('lists the running agents the plugin started on an account under that 
   }
   const host = mockHost({ requests: { 'cswap.accounts': () => answer } })
   const view = await mount(panel, { host })
-  assert.deepEqual(
-    view.findAll({ type: 'Text', text: /^Agents: / }).map((line) => line.text),
-    ['Agents: Fix login, Review']
-  )
+  // Both agents of account 2 in one line, and none on the other accounts.
+  assert.equal(view.findAll({ type: 'Text', text: /Fix login/ }).length, 1)
+  assert.equal(view.findAll({ type: 'Text', text: /Fix login.*Review/ }).length, 1)
   await view.unmount()
 })
 

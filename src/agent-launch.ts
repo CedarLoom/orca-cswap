@@ -10,6 +10,8 @@ const STORAGE_KEY = 'handouts'
 const UNTRACKED_MS = 5 * 60 * 60 * 1000
 /** The hook runs before Orca opens the terminal: a hand-out this young stays while its terminal is not listed yet. */
 const STARTING_MS = 60 * 1000
+/** Orca starts the launch unchanged after 2 s: past this, the hook neither pins nor records it. */
+const BUDGET_MS = 1500
 
 /** One agent the hook pinned to an account. */
 type Handout = { key: string; terminalId: string | null; workspaceId: string; title: string | null; at: number }
@@ -59,13 +61,15 @@ function runningCounts(handouts: readonly Handout[]): Map<string, number> {
 }
 
 /** The launch pinned to the picked account, or null to run it unchanged. */
-async function pin(orca: OrcaWorkerApi, state: LaunchState, event: LaunchEvent, now: number): Promise<LaunchEvent | null> {
+async function pin(orca: OrcaWorkerApi, state: LaunchState, event: LaunchEvent, now: () => number): Promise<LaunchEvent | null> {
+  const start = now()
   if (event.agent !== 'claude' || state.accounts === null || !(await isLocal(orca, event.workspaceId))) return null
+  if (now() - start > BUDGET_MS) return null
   // No await from here to the push: a launch beside this one sees its hand-out.
   const account = pickAccount(state.accounts, launchModel(event.command), runningCounts(state.handouts))
   const command = account === null ? null : pinnedCommand(event.command, account.number)
   if (account === null || command === null || event.workspaceId === null) return null
-  state.handouts.push({ key: accountKey(account), terminalId: event.terminalId ?? null, workspaceId: event.workspaceId, title: null, at: now })
+  state.handouts.push({ key: accountKey(account), terminalId: event.terminalId ?? null, workspaceId: event.workspaceId, title: null, at: start })
   saveHandouts(orca, state)
   orca.log(`Starting a Claude agent on cswap account ${account.number}`)
   return { ...event, command }
@@ -74,7 +78,7 @@ async function pin(orca: OrcaWorkerApi, state: LaunchState, event: LaunchEvent, 
 export function registerLaunchHook(orca: OrcaWorkerApi, state: LaunchState, now: () => number): void {
   orca.hooks.on('agent.launch.before', async (event, next) => {
     try {
-      const pinned = await pin(orca, state, event, now())
+      const pinned = await pin(orca, state, event, now)
       return pinned === null ? next() : next(pinned)
     } catch (error) {
       orca.log(`Agent launch left on the active account: ${error instanceof Error ? error.message : String(error)}`)
@@ -102,6 +106,8 @@ async function terminalsOf(orca: OrcaWorkerApi, workspaceIds: Iterable<string>):
 /**
  * Drops the hand-outs whose terminal Orca no longer lists, and keeps each listed one's title. One Orca
  * cannot check (no terminal id, or its workspace's terminals not listed) counts for `UNTRACKED_MS`.
+ * shortcut: an open terminal counts as a running agent, also after the agent exits in it; switch to
+ * `agents.list` (capability `agent:read`) once Orca shows that it lists agents started through `cswap run`.
  */
 export async function pruneHandouts(orca: OrcaWorkerApi, state: LaunchState, now: number): Promise<void> {
   const listed = await terminalsOf(orca, new Set(state.handouts.map((handout) => handout.workspaceId)))
