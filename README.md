@@ -1,8 +1,8 @@
 # orca-cswap
 
-This plugin for [Orca](https://github.com/stablyai/orca), an app for running coding agents, shows which Claude account you are using and how close it is to its usage limits. It is for people who switch between several Claude accounts with [claude-swap](https://github.com/realiti4/claude-swap), the `cswap` command.
+This plugin for [Orca](https://github.com/stablyai/orca), an app for running coding agents, shows which Claude account you are using and how close it is to its usage limits. It starts each new Claude agent on the account with the most room left, so parallel agents spread across your accounts. It is for people who use several Claude accounts with [claude-swap](https://github.com/realiti4/claude-swap), the `cswap` command.
 
-It only reads. It never switches accounts or changes cswap's settings. Its readings use none of your Claude usage, unless you turned on cswap's usage probe (see [What the plugin runs](#what-the-plugin-runs)).
+It never switches the active account or changes cswap's settings. Its readings use none of your Claude usage, unless you turned on cswap's usage probe (see [What the plugin runs](#what-the-plugin-runs)).
 
 ![The orca-cswap panel in Orca: three Claude accounts with their plans (Max 5x, Team) and a usage gauge for the 5-hour, weekly and Fable windows, one account highlighted amber near its weekly limit and the active one marked](docs/images/cswap-panel-wide.png)
 
@@ -10,7 +10,7 @@ It only reads. It never switches accounts or changes cswap's settings. Its readi
 
 You need:
 
-- Orca 1.4.248 or later.
+- Orca 1.4.259 or later.
 - claude-swap, installed so that Orca finds the `cswap` command. Its [install guide](https://github.com/realiti4/claude-swap#installation) uses `uv tool install claude-swap` or `pipx install claude-swap`.
 
 Then install the plugin:
@@ -28,8 +28,32 @@ Claude limits how much each account may use in a window of time: one window of 5
 | Place | What it shows |
 | --- | --- |
 | Status bar, at the bottom of Orca | The active account and the percent used per window, such as `work: 5h 40%, Week 12%`. The account shows by its cswap alias, else its e-mail address. It updates once a minute. Hover for each window's reset time. For a weekly window, it also tells whether the usage lasts until then at the current rate. |
-| Panel | One card per account in cswap: its plan, a bar per window with the time to reset, and the active account marked. Press Refresh to read again. |
+| Panel | One card per account in cswap: its plan, a bar per window with the time to reset, the active account marked, and the agents the plugin started on it. Press Refresh to read again. |
 | Notifications | A desktop notification when auto-switch did not switch: the active account is still in use 5 points past cswap's switch line for a window. With the plugin setting **5-hour usage alert (%)** set, the 5-hour window alerts at that level instead, as a plain usage alert. Also one when an account needs a new sign-in. |
+
+## One account per agent
+
+When Orca starts a Claude agent in a workspace on this computer, the plugin picks the account it runs on and starts it with `cswap run <N> -- <the agent's arguments>`. This holds for every way Orca starts an agent: a new tab, a new workspace, the CLI, an automation or orchestration.
+
+The plugin picks the account with the most room left in its fullest window, the 5-hour or the weekly one. It skips:
+
+- an account you paused with `cswap disable`;
+- an account that needs a new sign-in, or has no current usage reading;
+- an account with 10 points or less left in a window. A pinned agent stays on its account when it reaches a limit, so the plugin leaves this margin.
+
+When the agent's `--model` belongs to a model group with its own weekly window, such as Fable, that window needs room too. Each running agent the plugin already started on an account counts as 10 points used there, so parallel agents spread across the accounts.
+
+The agent starts unchanged, on the active account, when:
+
+- no account has room;
+- cswap is missing or its last reading failed;
+- the agent runs outside a workspace, or in a workspace on another computer (SSH, WSL);
+- the agent is not Claude Code;
+- Orca restores a saved session.
+
+`cswap run` starts an agent on the active account as plain `claude`. Such an agent follows a later switch of the active account. `cswap run` is an experimental command of cswap, and the `cswap` command must be on the PATH of Orca's terminals.
+
+The panel lists each agent under its account by its terminal title. It drops an agent when Orca no longer lists its terminal. An agent whose terminal Orca cannot list stays for 5 hours.
 
 ## Colors and alerts
 
@@ -57,7 +81,7 @@ Run `cswap login N` in a terminal to sign in again. An account you paused with `
 
 ## What the plugin runs
 
-Only `cswap status --json`, `cswap list --json` and `cswap config list --json`, without a shell. If `cswap status` or `cswap list` changes its output format (anything other than its `schemaVersion` 1), the plugin shows an error instead of old numbers. If only `cswap config list` does, the plugin still shows usage, with the switch lines it read last or, before any, the defaults above.
+Only `cswap status --json`, `cswap list --json` and `cswap config list --json`, without a shell. It also changes the command of each new Claude agent to `cswap run`, which then runs in that agent's terminal (see [One account per agent](#one-account-per-agent)). If `cswap status` or `cswap list` changes its output format (anything other than its `schemaVersion` 1), the plugin shows an error instead of old numbers. If only `cswap config list` does, the plugin still shows usage, with the switch lines it read last or, before any, the defaults above.
 
 When cswap's stored usage reading is out of date, `cswap status` and `cswap list` may ask Anthropic's usage API for a fresh one. They can also keep the stored one, for example while cswap waits to retry a failed request. The request to the usage API runs no model. There is one exception: if you turned on cswap's setting `usage.headerProbe`, cswap reads a setup-token account's usage from a 1-token model request instead. With `usage.fableProbe` also on, it sends a second one to Fable. These requests count against that account's usage.
 

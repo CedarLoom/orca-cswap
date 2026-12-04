@@ -3,17 +3,22 @@
   "id": "cswap",
   "name": "cswap",
   "version": "0.2.0",
-  "description": "Shows the active Claude account and its 5-hour, weekly and per-model usage from claude-swap (cswap).",
+  "description": "Shows the active Claude account and its 5-hour, weekly and per-model usage from claude-swap (cswap), and starts each Claude agent on the account with the most room left.",
   "license": "MIT",
   "homepage": "https://cedarloom.github.io/orca-cswap/",
   "icon": "assets/icon.png",
   "engines": {
-    "orca": ">=1.4.248"
+    "orca": ">=1.4.259"
   },
   "execution": "trusted-worker",
   "pluginApi": 1,
   "main": "src/worker.ts",
   "contributes": {
+    "hooks": [
+      {
+        "event": "agent.launch.before"
+      }
+    ],
     "panels": [
       {
         "id": "cswap",
@@ -51,6 +56,9 @@
     },
     {
       "kind": "storage:own"
+    },
+    {
+      "kind": "workspace:read"
     }
   ],
   "cover": {

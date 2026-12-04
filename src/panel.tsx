@@ -1,5 +1,5 @@
-// Shows the accounts `cswap list --json` reports, one card each with a gauge per usage window; read
-// only. Orca compiles the JSX when the panel loads.
+// Shows the accounts `cswap list --json` reports, one card each with a gauge per usage window and the
+// agents the plugin started on it. Orca compiles the JSX when the panel loads.
 import {
   atom,
   Badge,
@@ -24,8 +24,9 @@ import {
   type IconName,
   type Tone
 } from 'orca'
+import { accountKey } from './account-pick'
 import type { Account } from './cswap-json'
-import type { AccountsAnswer } from './protocol'
+import type { AccountsAnswer, RunningAgent } from './protocol'
 import {
   highestTone,
   linesOf,
@@ -132,7 +133,17 @@ function borderOf(account: Account, lines: SwitchLines, windows: readonly NamedW
   return highestTone(windows, lines) === 'neutral' ? true : 'warning'
 }
 
-function AccountCard({ account, lines }: { account: Account; lines: SwitchLines }) {
+/** The running agents the plugin started on this account. */
+function AgentsLine({ agents }: { agents: readonly RunningAgent[] }) {
+  if (agents.length === 0) return null
+  return (
+    <Text muted size="sm">
+      {`Agents: ${agents.map((agent) => agent.label).join(', ')}`}
+    </Text>
+  )
+}
+
+function AccountCard({ account, lines, agents }: { account: Account; lines: SwitchLines; agents: readonly RunningAgent[] }) {
   const windows = windowsOf(account)
   return (
     <Box border={borderOf(account, lines, windows)} radius="lg" padding="sm" gap="sm" background="card">
@@ -144,6 +155,7 @@ function AccountCard({ account, lines }: { account: Account; lines: SwitchLines 
         ))}
       </Grid>
       <RunOutNotes windows={windows} />
+      <AgentsLine agents={agents} />
     </Box>
   )
 }
@@ -160,7 +172,14 @@ function Body({ current }: { current: AccountsAnswer | null }) {
   if (current.accounts.length === 0) {
     return <EmptyState title="No accounts" description="cswap manages no Claude accounts yet." />
   }
-  return current.accounts.map((account) => <AccountCard key={String(account.number)} account={account} lines={linesOf(account.threshold, current.config)} />)
+  return current.accounts.map((account) => (
+    <AccountCard
+      key={String(account.number)}
+      account={account}
+      lines={linesOf(account.threshold, current.config)}
+      agents={current.agents.filter((agent) => agent.key === accountKey(account))}
+    />
+  ))
 }
 
 function Subtitle({ current }: { current: AccountsAnswer | null }) {
@@ -185,7 +204,7 @@ export default function Panel() {
       </Row>
       <Body current={current} />
       <Text muted size="sm">
-        Read-only view. Switch accounts with cswap in a terminal.
+        Switch the active account with cswap in a terminal. New Claude agents start on the account with the most room left.
       </Text>
     </Stack>
   )

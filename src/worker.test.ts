@@ -12,20 +12,32 @@ const NO_ACCOUNTS = '{"schemaVersion": 1, "activeAccountNumber": null, "accounts
 /** cswap's defaults: auto-switch at 90% of 5 hours, and of a week while no weekly line is set. */
 const CONFIG = autoSwitchConfig(90, null)
 
-/** A worker whose cswap answers from `output`; `poll()` runs one timer tick. `usageThreshold`: the setting, unset when null. */
-async function start(output: Record<CswapQuery, string>, usageThreshold: number | null = 80) {
+/**
+ * A worker whose cswap answers from `output`; `poll()` runs one timer tick. `usageThreshold`: the setting,
+ * unset when null; `results`: Orca's answer to each host method.
+ */
+async function start(output: Record<CswapQuery, string>, usageThreshold: number | null = 80, results: Record<string, unknown> = {}) {
   let tick = idle
+  let clock = NOW
   const worker = createWorker({
     run: async (query) => output[query],
     every: (_ms, task) => {
       tick = task
       return () => {}
     },
-    now: () => NOW
+    now: () => clock
   })
-  const host = mockHost({ settings: usageThreshold === null ? {} : { usageThreshold } })
+  const host = mockHost({ settings: usageThreshold === null ? {} : { usageThreshold }, results })
   const mounted = await mountWorker({ default: worker.activate, deactivate: worker.deactivate }, { host })
-  return { host, mounted, poll: () => tick() }
+  /** `poll(ms)` first moves the clock on by `ms`. */
+  return {
+    host,
+    mounted,
+    poll: (ms = 0) => {
+      clock += ms
+      return tick()
+    }
+  }
 }
 
 function isStatusUpdate(call: unknown): call is { text: string; tone: string } {
@@ -296,5 +308,80 @@ void test('answers the panel with the accounts cswap lists, the threshold and th
     threshold: 80,
     fetchedAt: NOW
   })
+  await mounted.deactivate()
+})
+
+/** `cswap list --json` with two healthy accounts: account 1 has 70 points left in its fullest window, account 2 has 75. */
+const TWO_ACCOUNTS = JSON.stringify({
+  schemaVersion: 1,
+  activeAccountNumber: 1,
+  accounts: [1, 2].map((number) => ({
+    number,
+    email: `a${number}@example.com`,
+    organizationUuid: '',
+    active: number === 1,
+    usageStatus: 'ok',
+    usage: { fiveHour: { pct: number === 1 ? 20 : 10 }, sevenDay: { pct: number === 1 ? 30 : 25 }, scoped: [] }
+  }))
+})
+
+/** Orca's workspaces: `local` on this computer, `remote` over SSH; the terminals Orca lists in each. */
+function launchHost(terminals: string[]) {
+  const row = { kind: 'worktree', name: 'w', path: '/w', branch: 'main' }
+  return {
+    'workspace.list': {
+      workspaces: [
+        { ...row, id: 'local', hostId: 'local' },
+        { ...row, id: 'remote', hostId: 'ssh:box' }
+      ],
+      truncated: false
+    },
+    'terminal.list': { terminals: terminals.map((id) => ({ id, title: `Agent ${id}` })), truncated: false }
+  }
+}
+
+function launch(terminalId: string, workspaceId = 'local', agent = 'claude') {
+  return { agent, workspaceId, workspaceKind: 'worktree' as const, terminalId, command: "claude --plugin-dir '/a b' --model opus", env: {} }
+}
+
+async function commandOf(mounted: Awaited<ReturnType<typeof start>>['mounted'], event: ReturnType<typeof launch>): Promise<string> {
+  const decision = await mounted.hooks.fire('agent.launch.before', event)
+  return decision.kind === 'continue' ? decision.event.command : `denied: ${decision.reason}`
+}
+
+void test('starts parallel Claude agents of a local workspace on the accounts with the most room, counting the ones handed out', async () => {
+  const { mounted } = await start({ status: statusManaged(42), list: TWO_ACCOUNTS, config: CONFIG }, 80, launchHost(['t1', 't2']))
+  const commands = await Promise.all([mounted.hooks.fire('agent.launch.before', launch('t1')), mounted.hooks.fire('agent.launch.before', launch('t2'))])
+  assert.deepEqual(
+    commands.map((decision) => (decision.kind === 'continue' ? decision.event.command : decision.reason)),
+    ["cswap run 2 -- --plugin-dir '/a b' --model opus", "cswap run 1 -- --plugin-dir '/a b' --model opus"]
+  )
+  assert.equal(await commandOf(mounted, launch('t3', 'local', 'codex')), "claude --plugin-dir '/a b' --model opus")
+  assert.equal(await commandOf(mounted, launch('t4', 'remote')), "claude --plugin-dir '/a b' --model opus")
+  await mounted.deactivate()
+})
+
+void test('runs the launch unchanged when cswap fails', async () => {
+  const output = { status: statusManaged(42), list: TWO_ACCOUNTS, config: CONFIG }
+  const { mounted, poll } = await start(output, 80, launchHost(['t1']))
+  output.list = '{"schemaVersion": 1, "accounts": null}'
+  await poll()
+  assert.equal(await commandOf(mounted, launch('t1')), "claude --plugin-dir '/a b' --model opus")
+  await mounted.deactivate()
+})
+
+void test('tells the panel which account each running agent uses, until Orca no longer lists its terminal', async () => {
+  const results = launchHost(['t1'])
+  const { host, mounted, poll } = await start({ status: statusManaged(42), list: TWO_ACCOUNTS, config: CONFIG }, 80, results)
+  await commandOf(mounted, launch('t1'))
+  const agents = async (): Promise<unknown> => {
+    const answer = await mounted.request('cswap.accounts')
+    return answer.ok ? answer.agents : answer.error
+  }
+  assert.deepEqual(await agents(), [{ key: 'a2@example.com:', label: 'Agent t1' }])
+
+  host.respond('terminal.list', { terminals: [], truncated: false })
+  await poll(60_000)
+  assert.deepEqual(await agents(), [])
   await mounted.deactivate()
 })

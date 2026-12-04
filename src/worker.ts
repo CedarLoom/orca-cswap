@@ -1,8 +1,10 @@
 // The plugin's worker: Orca keeps it running while the plugin is enabled, because it has a status
 // bar item. It polls `cswap status --json`, `cswap list --json` and `cswap config list --json` for the
-// status bar and the alerts, and answers the panel's account list.
+// status bar, the alerts and the account each new Claude agent starts on, and answers the panel's account list.
 import { execFile } from 'node:child_process'
 import type { OrcaWorkerApi } from 'orca/worker'
+import { accountKey } from './account-pick'
+import { loadHandouts, pruneHandouts, registerLaunchHook, runningAgents, type LaunchState } from './agent-launch'
 import { createCswapRunner, type RunCswap } from './cswap-command'
 import { parseConfig, parseList, parseStatus, type Account, type ActiveAccount, type AutoSwitchConfig } from './cswap-json'
 import type { AccountsAnswer } from './protocol'
@@ -157,11 +159,10 @@ async function alertOnCrossing(orca: OrcaWorkerApi, active: ActiveAccount, thres
  */
 type OwnLines = Map<string, number | null>
 
-function accountKey(account: Account): string {
-  return `${account.email}:${account.organizationUuid}`
-}
+/** What one poll leaves for the next and for the launch hook. */
+type Memory = { ownLines: OwnLines; launch: LaunchState }
 
-async function refreshStatus(orca: OrcaWorkerApi, { run, now }: WorkerDeps, readConfig: ConfigReader, ownLines: OwnLines): Promise<void> {
+async function refreshStatus(orca: OrcaWorkerApi, { run, now }: WorkerDeps, readConfig: ConfigReader, { ownLines, launch }: Memory): Promise<void> {
   let active: ActiveAccount
   let override: number | null
   let config: AutoSwitchConfig | null
@@ -170,6 +171,7 @@ async function refreshStatus(orca: OrcaWorkerApi, { run, now }: WorkerDeps, read
     override = await readOverride(orca)
     config = await readConfig()
   } catch (error) {
+    launch.accounts = null
     const tooltip = clip(message(error), MAX_TOOLTIP)
     await orca.host.call('statusBar.update', { id: STATUS_ITEM, icon: 'gauge', text: 'cswap: error', tone: 'danger', tooltip })
     return
@@ -187,9 +189,11 @@ async function refreshStatus(orca: OrcaWorkerApi, { run, now }: WorkerDeps, read
     // A healthy one stays in, so its notified marker is cleared.
     const listed = parseList(await run('list'), now())
     for (const account of listed) ownLines.set(accountKey(account), account.threshold)
+    launch.accounts = listed
     accounts = listed.filter((account) => account.active || !account.disabled || !account.loginExpired)
     expired = accounts.filter((account) => account.loginExpired)
   } catch (error) {
+    launch.accounts = null
     listError = message(error)
   }
   // Before the first good list, cswap's global line stands in for the account's own.
@@ -202,7 +206,7 @@ async function refreshStatus(orca: OrcaWorkerApi, { run, now }: WorkerDeps, read
   await Promise.all(accounts.map((account) => notifySignIn(orca, account)))
 }
 
-async function listAccounts(orca: OrcaWorkerApi, { run, now }: WorkerDeps, readConfig: ConfigReader): Promise<AccountsAnswer> {
+async function listAccounts(orca: OrcaWorkerApi, { run, now }: WorkerDeps, readConfig: ConfigReader, launch: LaunchState): Promise<AccountsAnswer> {
   try {
     const list = await run('list')
     const fetchedAt = now()
@@ -210,7 +214,8 @@ async function listAccounts(orca: OrcaWorkerApi, { run, now }: WorkerDeps, readC
     const override = await readOverride(orca)
     const config = await readConfig()
     const { fiveHour } = alertThresholds(linesOf(accounts.find((account) => account.active)?.threshold ?? null, config), override)
-    return { ok: true, accounts, threshold: fiveHour, config, fetchedAt }
+    await pruneHandouts(orca, launch, fetchedAt)
+    return { ok: true, accounts, threshold: fiveHour, config, fetchedAt, agents: runningAgents(launch) }
   } catch (error) {
     return { ok: false, error: message(error) }
   }
@@ -221,10 +226,13 @@ export function createWorker(deps: WorkerDeps) {
   return {
     activate: async (orca: OrcaWorkerApi): Promise<void> => {
       const readConfig = configReader(orca, deps.run)
-      const ownLines: OwnLines = new Map()
-      orca.panels.handle('cswap.accounts', () => listAccounts(orca, deps, readConfig))
+      const memory: Memory = { ownLines: new Map(), launch: { accounts: null, handouts: await loadHandouts(orca) } }
+      orca.panels.handle('cswap.accounts', () => listAccounts(orca, deps, readConfig, memory.launch))
+      registerLaunchHook(orca, memory.launch, deps.now)
       const poll = (): Promise<void> =>
-        refreshStatus(orca, deps, readConfig, ownLines).catch((error: unknown) => orca.log(`Status refresh failed: ${message(error)}`))
+        refreshStatus(orca, deps, readConfig, memory)
+          .then(() => pruneHandouts(orca, memory.launch, deps.now()))
+          .catch((error: unknown) => orca.log(`Status refresh failed: ${message(error)}`))
       stop = deps.every(POLL_MS, poll)
       await poll()
     },

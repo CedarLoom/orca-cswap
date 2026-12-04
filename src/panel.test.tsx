@@ -10,8 +10,26 @@ const ACCOUNTS: AccountsAnswer = {
   accounts: parseList(LIST, NOW),
   threshold: 95,
   config: { threshold: 90, weeklyThreshold: null, models: [] },
-  fetchedAt: NOW
+  fetchedAt: NOW,
+  agents: []
 }
+
+void test('lists the running agents the plugin started on an account under that account only', async () => {
+  const answer: AccountsAnswer = {
+    ...ACCOUNTS,
+    agents: [
+      { key: 'work@example.com:00000000-0000-4000-8000-000000000002', label: 'Fix login' },
+      { key: 'work@example.com:00000000-0000-4000-8000-000000000002', label: 'Review' }
+    ]
+  }
+  const host = mockHost({ requests: { 'cswap.accounts': () => answer } })
+  const view = await mount(panel, { host })
+  assert.deepEqual(
+    view.findAll({ type: 'Text', text: /^Agents: / }).map((line) => line.text),
+    ['Agents: Fix login, Review']
+  )
+  await view.unmount()
+})
 
 void test('tones each gauge by cswap line for its window, and a model group only when cswap moves on it', async () => {
   // Account 2 of LIST: 5 hours 42%, week 61%, Fable 92%; autoswitch.model names no model group.

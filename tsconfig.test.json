@@ -6,6 +6,7 @@
   },
   "files": [
     "src/worker.test.ts",
+    "src/account-pick.test.ts",
     "src/cswap-command.test.ts",
     "src/cswap-json.test.ts",
     "src/panel.test.tsx",
