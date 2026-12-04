@@ -3,6 +3,7 @@
   "schemaVersion": 3,
   "minPlugin": "0.3.0",
   "startLabel": "cl:ready-for-agent",
+  "trustedAuthors": ["coderabbitai[bot]"],
   "review": {
     "reviewer": "eikelandin"
   },
