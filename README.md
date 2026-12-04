@@ -1,6 +1,6 @@
 # orca-cswap
 
-This plugin for [Orca](https://github.com/stablyai/orca), an app for running coding agents, shows which Claude account you are using and how close it is to its usage limits. It starts each new Claude agent on the account with the most room left, so parallel agents spread across your accounts. It is for people who use several Claude accounts with [claude-swap](https://github.com/realiti4/claude-swap), the `cswap` command.
+This plugin for [Orca](https://github.com/stablyai/orca), an app for running coding agents, shows which Claude account you are using and how close it is to its usage limits. It starts each new Claude agent on the account with the fewest agents, then the most room left, so parallel agents spread across your accounts. It is for people who use several Claude accounts with [claude-swap](https://github.com/realiti4/claude-swap), the `cswap` command.
 
 It never switches the active account or changes cswap's settings. Its readings use none of your Claude usage, unless you turned on cswap's usage probe (see [What the plugin runs](#what-the-plugin-runs)).
 
@@ -35,13 +35,13 @@ Claude limits how much each account may use in a window of time: one window of 5
 
 When Orca starts a Claude agent in a workspace on this computer, the plugin picks the account it runs on and starts it with `cswap run <N> -- <the agent's arguments>`. This holds for every way Orca starts an agent: a new tab, a new workspace, the CLI, an automation or orchestration.
 
-The plugin picks the account with the most room left in its fullest window, the 5-hour or the weekly one. It skips:
+The plugin picks the account with the fewest running agents it started there, then the one with the most room left in its fullest window, the 5-hour or the weekly one. It skips:
 
 - an account you paused with `cswap disable`;
 - an account that needs a new sign-in, or has no current usage reading;
 - an account with 10 points or less left in a window. A pinned agent stays on its account when it reaches a limit, so the plugin leaves this margin.
 
-When the agent's `--model` belongs to a model group with its own weekly window, such as Fable, that window needs room too. Each running agent the plugin already started on an account counts as 10 points used there, so parallel agents spread across the accounts.
+When the agent's `--model` belongs to a model group with its own weekly window, such as Fable, that window needs room too.
 
 The agent starts unchanged, on the active account, when:
 

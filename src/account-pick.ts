@@ -3,8 +3,6 @@ import type { Account, UsageWindow } from './cswap-json'
 
 /** Room an account keeps in every window it is picked on: a pinned agent does not move when it hits a limit mid-run. */
 const MARGIN_PCT = 10
-/** The room each running agent already handed an account counts as taking. */
-const AGENT_COST_PCT = 10
 
 /** What identifies an account across readings: `number` is a slot `cswap move` changes. */
 export function accountKey(account: Account): string {
@@ -43,19 +41,25 @@ function roomOf(account: Account, group: string | null): number | null {
   return 100 - Math.max(...used.map(Number))
 }
 
+type Candidate = { account: Account; agents: number; room: number }
+
+/** Whether `a` goes before `b`: fewer running agents, then more room. */
+function before(a: Candidate, b: Candidate): boolean {
+  return a.agents !== b.agents ? a.agents < b.agents : a.room > b.room
+}
+
 /**
- * The account with the most room left, less `AGENT_COST_PCT` per running agent already handed it;
+ * Of the accounts that keep more than the margin, the one with the fewest running agents already handed it, then the most room left;
  * `handedOut` counts those agents by `accountKey`. Ties keep cswap's order. Null when no account keeps more than the margin.
  */
 export function pickAccount(accounts: readonly Account[], model: string | null, handedOut: ReadonlyMap<string, number>): Account | null {
   const group = modelGroup(accounts, model)
-  let best: { account: Account; score: number } | null = null
+  let best: Candidate | null = null
   for (const account of accounts) {
     const room = roomOf(account, group)
-    if (room === null) continue
-    const score = room - AGENT_COST_PCT * (handedOut.get(accountKey(account)) ?? 0)
-    if (score <= MARGIN_PCT) continue
-    if (best === null || score > best.score) best = { account, score }
+    if (room === null || room <= MARGIN_PCT) continue
+    const candidate = { account, agents: handedOut.get(accountKey(account)) ?? 0, room }
+    if (best === null || before(candidate, best)) best = candidate
   }
   return best?.account ?? null
 }

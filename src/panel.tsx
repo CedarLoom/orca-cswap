@@ -204,7 +204,7 @@ export default function Panel() {
       </Row>
       <Body current={current} />
       <Text muted size="sm">
-        Switch the active account with cswap in a terminal. New Claude agents start on the account with the most room left.
+        Switch the active account with cswap in a terminal. New Claude agents start on the account with the fewest agents, then the most room left.
       </Text>
     </Stack>
   )

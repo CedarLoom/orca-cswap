@@ -352,7 +352,7 @@ async function commandOf(mounted: Awaited<ReturnType<typeof start>>['mounted'], 
   return decision.kind === 'continue' ? decision.event.command : `denied: ${decision.reason}`
 }
 
-void test('starts parallel Claude agents of a local workspace on the accounts with the most room, counting the ones handed out', async () => {
+void test('starts parallel Claude agents of a local workspace on the accounts with the fewest agents handed out, then the most room', async () => {
   const { mounted } = await start({ status: statusManaged(42), list: TWO_ACCOUNTS, config: CONFIG }, 80, launchHost(['t1', 't2']))
   const commands = await Promise.all([mounted.hooks.fire('agent.launch.before', launch('t1')), mounted.hooks.fire('agent.launch.before', launch('t2'))])
   assert.deepEqual(

@@ -1,5 +1,5 @@
 // The `agent.launch.before` hook: starts each Claude agent of a local workspace on the cswap account
-// with the most room left, through `cswap run`, and remembers which account each running agent got.
+// with the fewest agents, then the most room left, through `cswap run`, and remembers which account each running agent got.
 import type { OrcaWorkerApi, PluginHooks } from 'orca/worker'
 import type { Account } from './cswap-json'
 import { accountKey, launchModel, pickAccount, pinnedCommand } from './account-pick'
