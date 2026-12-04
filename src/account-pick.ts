@@ -32,7 +32,7 @@ function modelGroup(accounts: readonly Account[], model: string | null): string 
   return accounts.flatMap((account) => account.scoped).find((window) => lower.includes(window.name.toLowerCase()))?.name ?? null
 }
 
-/** The least room left in the windows the launch counts against; null when the account cannot take it. */
+/** The least room left in the windows the launch counts against; null when the account cannot take it or has no reading. */
 function roomOf(account: Account, group: string | null): number | null {
   if (account.disabled || account.loginExpired || account.usageStatus !== 'ok') return null
   const windows: (UsageWindow | undefined)[] = [account.fiveHour, account.sevenDay]
@@ -40,13 +40,12 @@ function roomOf(account: Account, group: string | null): number | null {
   // A window without a reading has unknown room: the account is skipped.
   const used = windows.map((window) => window?.pct ?? null)
   if (used.includes(null)) return null
-  const room = 100 - Math.max(...used.map(Number))
-  return room > MARGIN_PCT ? room : null
+  return 100 - Math.max(...used.map(Number))
 }
 
 /**
  * The account with the most room left, less `AGENT_COST_PCT` per running agent already handed it;
- * `handedOut` counts those agents by `accountKey`. Ties keep cswap's order. Null when no account has room.
+ * `handedOut` counts those agents by `accountKey`. Ties keep cswap's order. Null when no account keeps more than the margin.
  */
 export function pickAccount(accounts: readonly Account[], model: string | null, handedOut: ReadonlyMap<string, number>): Account | null {
   const group = modelGroup(accounts, model)
@@ -55,6 +54,7 @@ export function pickAccount(accounts: readonly Account[], model: string | null, 
     const room = roomOf(account, group)
     if (room === null) continue
     const score = room - AGENT_COST_PCT * (handedOut.get(accountKey(account)) ?? 0)
+    if (score <= MARGIN_PCT) continue
     if (best === null || score > best.score) best = { account, score }
   }
   return best?.account ?? null

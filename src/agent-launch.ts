@@ -50,7 +50,9 @@ function saveHandouts(orca: OrcaWorkerApi, state: LaunchState): void {
 async function isLocal(orca: OrcaWorkerApi, workspaceId: string | null): Promise<boolean> {
   if (workspaceId === null) return false
   const { workspaces } = await orca.host.call('workspace.list')
-  const row = workspaces.find((workspace) => workspace.id === workspaceId)
+  // The hook names a worktree by Orca's own id, `<projectId>::<path>`, which `workspace.list` does not give.
+  // shortcut: relies on that id form; switch to the event's `workspaceListId` once Orca adds it to this hook.
+  const row = workspaces.find((workspace) => workspace.id === workspaceId || `${workspace.projectId}::${workspace.path}` === workspaceId)
   return row !== undefined && (row.hostId === null || row.hostId === 'local')
 }
 

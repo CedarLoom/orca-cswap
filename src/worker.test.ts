@@ -325,14 +325,17 @@ const TWO_ACCOUNTS = JSON.stringify({
   }))
 })
 
-/** Orca's workspaces: `local` on this computer, `remote` over SSH; the terminals Orca lists in each. */
+/**
+ * Orca's workspaces: one on this computer, one over SSH; the terminals Orca lists in each. The hook names a
+ * worktree `<projectId>::<path>`, `workspace.list` by its identity.
+ */
 function launchHost(terminals: string[]) {
   const row = { kind: 'worktree', name: 'w', path: '/w', branch: 'main' }
   return {
     'workspace.list': {
       workspaces: [
-        { ...row, id: 'local', hostId: 'local' },
-        { ...row, id: 'remote', hostId: 'ssh:box' }
+        { ...row, id: 'identity:wt2:local:1', projectId: 'local', hostId: 'local' },
+        { ...row, id: 'identity:wt2:box:2', projectId: 'remote', hostId: 'ssh:box' }
       ],
       truncated: false
     },
@@ -340,7 +343,7 @@ function launchHost(terminals: string[]) {
   }
 }
 
-function launch(terminalId: string, workspaceId = 'local', agent = 'claude') {
+function launch(terminalId: string, workspaceId = 'local::/w', agent = 'claude') {
   return { agent, workspaceId, workspaceKind: 'worktree' as const, terminalId, command: "claude --plugin-dir '/a b' --model opus", env: {} }
 }
 
@@ -356,8 +359,8 @@ void test('starts parallel Claude agents of a local workspace on the accounts wi
     commands.map((decision) => (decision.kind === 'continue' ? decision.event.command : decision.reason)),
     ["cswap run 2 -- --plugin-dir '/a b' --model opus", "cswap run 1 -- --plugin-dir '/a b' --model opus"]
   )
-  assert.equal(await commandOf(mounted, launch('t3', 'local', 'codex')), "claude --plugin-dir '/a b' --model opus")
-  assert.equal(await commandOf(mounted, launch('t4', 'remote')), "claude --plugin-dir '/a b' --model opus")
+  assert.equal(await commandOf(mounted, launch('t3', 'local::/w', 'codex')), "claude --plugin-dir '/a b' --model opus")
+  assert.equal(await commandOf(mounted, launch('t4', 'remote::/w')), "claude --plugin-dir '/a b' --model opus")
   await mounted.deactivate()
 })
 

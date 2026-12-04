@@ -45,9 +45,10 @@ void test('skips disabled accounts, accounts that need a new sign-in and account
   assert.equal(picked([fullest, account(2, { fiveHour: null })]), 1)
 })
 
-void test('keeps a margin: an account with 10 points or less left in a window is not picked', () => {
+void test('keeps a margin: an account with 10 points or less left in a window, after its running agents, is not picked', () => {
   assert.equal(picked([account(1, { week: 90 }), account(2, { fiveHour: 95 })]), null)
   assert.equal(picked([account(1, { week: 89 })]), 1)
+  assert.equal(picked([account(1, { week: 85 })], null, new Map([['account1@example.com:', 1]])), null)
 })
 
 void test('needs room in the model group window when the launch names a model that has one', () => {
