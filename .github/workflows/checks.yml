@@ -1,6 +1,6 @@
 name: Checks
 
-# `checks` is the required check.
+# The required checks are `checks / checks` and `checks / dependency-review`; the jobs are in the reusable workflow.
 on:
   push:
     branches: [main]
@@ -15,79 +15,6 @@ concurrency:
 jobs:
   checks:
     if: github.repository == 'CedarLoom/orca-cswap'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+    uses: CedarLoom/.github/.github/workflows/reusable-orca-plugin-checks.yml@369eb97bc09399c3986bd7550fa49c580804f29c # v1.0.0
     permissions:
       contents: read
-    env:
-      LC_ALL: C.UTF-8
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      # The image digests are bumped by hand: Dependabot does not read `run:` lines.
-      - name: actionlint
-        run: docker run --rm -v "$PWD":/repo -w /repo docker.io/rhysd/actionlint@sha256:9d36088643581e728c969f35141f88139fec77280b2be23c1f66f8e40e1025e7 -color # 1.7.12
-      # REUSE 3.3: every file has a copyright and a license through REUSE.toml.
-      - name: REUSE
-        run: docker run --rm -v "$PWD":/data:ro -w /data docker.io/fsfe/reuse@sha256:2748d04c2adeb747c9a44831bc99a9cbfd7bf7ff6fc371a4b63204944e3e47b6 lint # 6.3.0
-      - uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
-        with:
-          version: 1.31.1
-          advanced-security: false
-          inputs: .github
-      # Em dash and emoji in tracked text files; lockfiles and the generated changelog excluded.
-      - name: Forbidden characters
-        run: |
-          # git grep: 0 match, 1 no match, anything else an error (for example a pattern PCRE rejects).
-          rc=0
-          git grep -nIP '\x{2014}|[\x{1F000}-\x{1FAFF}\x{2300}-\x{23FF}\x{2600}-\x{27BF}\x{2B00}-\x{2BFF}]|\x{FE0F}' -- . ':!*package-lock.json' ':!CHANGELOG.md' || rc=$?
-          if [ "$rc" -eq 0 ]; then echo "::error::em dash or emoji found"; exit 1; fi
-          if [ "$rc" -ne 1 ]; then echo "::error::git grep failed ($rc)"; exit 1; fi
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 22.23.4
-      - name: Install
-        run: npm ci --ignore-scripts --no-audit --no-fund
-      # The Orca CLI from the Linux package of the release, checked against its published SHA-256 and bumped by hand. Only
-      # the CLI, its modules and the plugin runtime and typings are unpacked; the CLI runs on the Node.js above. The engines range in
-      # orca-plugin.json stays at or below this version.
-      - name: Install the Orca CLI
-        env:
-          GH_TOKEN: ${{ github.token }}
-          ORCA_VERSION: 1.4.283
-          ORCA_SHA256: 9e30595084a9ac6fca018fe3679766567c76bf8d0b1bbde40ed1b0f02b98ecab
-        run: |
-          cd "$RUNNER_TEMP"
-          deb="orca-ide_${ORCA_VERSION}_amd64.deb"
-          gh release download "v$ORCA_VERSION" --repo stablyai/orca --pattern "$deb"
-          echo "$ORCA_SHA256  $deb" | sha256sum -c -
-          mkdir orca bin
-          dpkg-deb --fsys-tarfile "$deb" | tar -x -C orca ./opt/Orca/resources/app.asar.unpacked ./opt/Orca/resources/node_modules ./opt/Orca/resources/plugins
-          printf '#!/bin/sh\nexec node "%s" "$@"\n' "$RUNNER_TEMP/orca/opt/Orca/resources/app.asar.unpacked/out/cli/index.js" > bin/orca
-          chmod +x bin/orca
-          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-      # The typings are generated into .orca/types (ignored by Git) for the Orca version above.
-      - name: Typecheck
-        run: orca plugin types . && npm run typecheck
-      # Oxlint with type-aware rules: reads the typings above.
-      - name: Lint
-        run: npm run lint
-      - name: orca plugin validate
-        run: orca plugin validate .
-      - name: orca plugin check
-        run: orca plugin check .
-      - name: orca plugin test
-        run: orca plugin test .
-
-  dependency-review:
-    if: github.repository == 'CedarLoom/orca-cswap' && github.event_name == 'pull_request' && !github.event.repository.private
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
-        with:
-          fail-on-severity: high
-          fail-on-scopes: runtime, development, unknown
