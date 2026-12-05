@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.1](https://github.com/CedarLoom/orca-cswap/compare/v0.2.0...v0.2.1) (2026-12-05)
+
+
+### Bug Fixes
+
+* wrap the usage gauges in a narrow panel ([#36](https://github.com/CedarLoom/orca-cswap/issues/36)) ([304107d](https://github.com/CedarLoom/orca-cswap/commit/304107d0f1de789a04bf43060a3967f289a78b25))
+
 ## [0.2.0](https://github.com/CedarLoom/orca-cswap/compare/v0.1.0...v0.2.0) (2026-12-03)
 
 
