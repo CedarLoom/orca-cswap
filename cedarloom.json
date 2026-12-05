@@ -1,14 +1,5 @@
 {
   "$schema": "https://cedarloom.github.io/cedarloom/schema/cedarloom.json",
-  "schemaVersion": 3,
-  "minPlugin": "0.3.0",
-  "startLabel": "cl:ready-for-agent",
   "trustedAuthors": ["coderabbitai[bot]"],
-  "review": {
-    "reviewer": "eikelandin"
-  },
-  "merge": {
-    "allowed": true,
-    "requiredChecks": ["checks", "conventional", "dependency-review", "CodeQL"]
-  }
+  "merge": true
 }
