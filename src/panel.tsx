@@ -138,7 +138,8 @@ function AccountCard({ account, lines }: { account: Account; lines: SwitchLines 
     <Box border={borderOf(account, lines, windows)} radius="lg" padding="sm" gap="sm" background="card">
       <AccountHeader account={account} />
       <LoginNotice account={account} />
-      <Grid columns={3} gap="sm">
+      {/* As many gauges per row as fit at 8rem each: three fixed columns overlap in a narrow panel. */}
+      <Grid minItemWidth="sm" gap="sm">
         {windows.map((window) => (
           <Gauge key={window.id} window={window} lines={lines} />
         ))}
