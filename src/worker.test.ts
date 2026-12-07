@@ -1,7 +1,7 @@
 // Runs the worker's activate(orca) over a mock host, with recorded cswap output in place of cswap.
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import type { CswapQuery } from './cswap-command'
-import { autoSwitchConfig, LIST, NOW, STATUS_EXPIRED, statusManaged } from './cswap-fixtures'
+import { autoSwitchConfig, ERROR_ENVELOPE, LIST, NOW, STATUS_EXPIRED, statusManaged, switchResult } from './cswap-fixtures'
 import { createWorker } from './worker'
 
 async function idle(): Promise<void> {}
@@ -12,11 +12,21 @@ const NO_ACCOUNTS = '{"schemaVersion": 1, "activeAccountNumber": null, "accounts
 /** cswap's defaults: auto-switch at 90% of 5 hours, and of a week while no weekly line is set. */
 const CONFIG = autoSwitchConfig(90, null)
 
-/** A worker whose cswap answers from `output`; `poll()` runs one timer tick. `usageThreshold`: the setting, unset when null. */
-async function start(output: Record<CswapQuery, string>, usageThreshold: number | null = 80) {
+type Output = { status: string; list: string; config: string; switch?: string }
+
+/**
+ * A worker whose cswap answers from `output`; `poll()` runs one timer tick; `writes` records the commands
+ * that change cswap. `usageThreshold`: the setting, unset when null.
+ */
+async function start(output: Output, usageThreshold: number | null = 80) {
   let tick = idle
+  const writes: CswapQuery[] = []
   const worker = createWorker({
-    run: async (query) => output[query],
+    run: async (query) => {
+      if (query === 'status' || query === 'list' || query === 'config') return output[query]
+      writes.push(query)
+      return query === 'switch' ? (output.switch ?? '') : `cswap ${query}: done\n`
+    },
     every: (_ms, task) => {
       tick = task
       return () => {}
@@ -25,7 +35,7 @@ async function start(output: Record<CswapQuery, string>, usageThreshold: number 
   })
   const host = mockHost({ settings: usageThreshold === null ? {} : { usageThreshold } })
   const mounted = await mountWorker({ default: worker.activate, deactivate: worker.deactivate }, { host })
-  return { host, mounted, poll: () => tick() }
+  return { host, mounted, writes, poll: () => tick() }
 }
 
 function isStatusUpdate(call: unknown): call is { text: string; tone: string } {
@@ -60,10 +70,13 @@ function notified(host: ReturnType<typeof mockHost>): string[] {
   return host.callsOf('notifications.show').map(titleOf)
 }
 
-/** `list` with account 1 held out of rotation. */
-function disabled(list: string): string {
-  return list.replace('"number": 1,', '"number": 1, "disabled": true,')
+/** `list` with account `number` (1 by default) held out of rotation. */
+function disabled(list: string, number = 1): string {
+  return list.replace(`"number": ${number},`, `"number": ${number}, "disabled": true,`)
 }
+
+/** Account 2 of LIST, the active one. */
+const WORK = { number: 2, email: 'work@example.com', organizationUuid: '00000000-0000-4000-8000-000000000002' }
 
 void test('shows the active account and every usage window in the status bar, toned by the highest', async () => {
   const output = { status: statusManaged(42), list: NO_ACCOUNTS, config: CONFIG }
@@ -296,5 +309,44 @@ void test('answers the panel with the accounts cswap lists, the threshold and th
     threshold: 80,
     fetchedAt: NOW
   })
+  await mounted.deactivate()
+})
+
+void test('switches the active account off by switching away through the rotation first, then disabling it', async () => {
+  const { mounted, writes } = await start({ status: statusManaged(42), list: LIST, config: CONFIG, switch: switchResult(3) })
+  assert.deepEqual(await mounted.request('cswap.setOn', { ...WORK, on: false }), { ok: true })
+  assert.deepEqual(writes, ['switch', 'disable 2'])
+  await mounted.deactivate()
+})
+
+void test('keeps the active account on when cswap did not switch away from it', async () => {
+  const tries = [ERROR_ENVELOPE, switchResult(2, false), switchResult(2)].map(async (result) => {
+    const { mounted, writes } = await start({ status: statusManaged(42), list: LIST, config: CONFIG, switch: result })
+    const answer = await mounted.request('cswap.setOn', { ...WORK, on: false })
+    await mounted.deactivate()
+    return { said: answer.ok ? null : /managed yet|in rotation|itself/.exec(answer.error)?.[0], writes }
+  })
+  assert.deepEqual(await Promise.all(tries), [
+    { said: 'managed yet', writes: ['switch'] },
+    { said: 'in rotation', writes: ['switch'] },
+    { said: 'itself', writes: ['switch'] }
+  ])
+})
+
+void test('refuses to switch off the last account that is on, and an account the list no longer holds at that slot', async () => {
+  const { mounted, writes } = await start({ status: statusManaged(42), list: disabled(disabled(LIST), 3), config: CONFIG, switch: switchResult(3) })
+  const inputs = [{ ...WORK, on: false }, { ...WORK, email: 'lab@example.com', on: false }, { ...WORK, number: 3, on: true }]
+  const answers = await Promise.all(inputs.map((input) => mounted.request('cswap.setOn', input)))
+  assert.deepEqual(answers.map((answer) => answer.ok), [false, false, false])
+  assert.deepEqual(writes, [])
+  await mounted.deactivate()
+})
+
+void test('switches an account on with cswap enable alone, and an account already off off with nothing', async () => {
+  const { mounted, writes } = await start({ status: statusManaged(42), list: disabled(LIST), config: CONFIG })
+  const personal = { number: 1, email: 'personal@example.com', organizationUuid: '' }
+  assert.deepEqual(await mounted.request('cswap.setOn', { ...personal, on: false }), { ok: true })
+  assert.deepEqual(await mounted.request('cswap.setOn', { ...personal, on: true }), { ok: true })
+  assert.deepEqual(writes, ['enable 1'])
   await mounted.deactivate()
 })

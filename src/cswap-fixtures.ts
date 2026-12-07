@@ -89,6 +89,20 @@ export const ERROR_ENVELOPE = JSON.stringify({
   error: { type: 'ConfigError', message: 'No accounts are managed yet' }
 })
 
+/** `cswap switch --json` from account 2 to account `to`; `switched: false` when it stayed. */
+export function switchResult(to: number, switched = true): string {
+  return JSON.stringify({
+    schemaVersion: 1,
+    switched,
+    from: { number: 2, email: 'work@example.com' },
+    to: { number: to, email: to === 2 ? 'work@example.com' : 'lab@example.com' },
+    strategy: 'rotation',
+    reason: switched ? 'switched' : 'no-valid-target',
+    message: switched ? `Switched to Account-${to}` : 'No other account is in rotation',
+    warnings: []
+  })
+}
+
 /** Account 1 needs a new login, account 2 is active with a Fable window that runs out early, account 3 has fields of unknown types. */
 export const LIST = JSON.stringify(
   {

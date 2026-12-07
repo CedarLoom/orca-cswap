@@ -22,6 +22,17 @@ export default defineCheck({
       })
     }
   },
+  off: {
+    requests: {
+      'cswap.accounts': () => ({
+        ok: true,
+        accounts: parseList(LIST.replace('"number": 3,', '"number": 3, "disabled": true,'), NOW),
+        threshold: 95,
+        config: DEFAULT_CONFIG,
+        fetchedAt: NOW
+      })
+    }
+  },
   empty: {
     requests: { 'cswap.accounts': () => ({ ok: true, accounts: [], threshold: 95, config: DEFAULT_CONFIG, fetchedAt: NOW }) }
   },
