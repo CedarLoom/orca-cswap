@@ -324,12 +324,12 @@ void test('keeps the active account on when cswap did not switch away from it', 
     const { mounted, writes } = await start({ status: statusManaged(42), list: LIST, config: CONFIG, switch: result })
     const answer = await mounted.request('cswap.setOn', { ...WORK, on: false })
     await mounted.deactivate()
-    return { ok: answer.ok, writes }
+    return { said: answer.ok ? null : /managed yet|in rotation|itself/.exec(answer.error)?.[0], writes }
   })
   assert.deepEqual(await Promise.all(tries), [
-    { ok: false, writes: ['switch'] },
-    { ok: false, writes: ['switch'] },
-    { ok: false, writes: ['switch'] }
+    { said: 'managed yet', writes: ['switch'] },
+    { said: 'in rotation', writes: ['switch'] },
+    { said: 'itself', writes: ['switch'] }
   ])
 })
 

@@ -77,6 +77,12 @@ async function setOn(account: Account, on: boolean): Promise<void> {
   await load()
 }
 
+/** The Refresh button: a fresh list, without the last toggle's error. */
+async function refresh(): Promise<void> {
+  set(toggleError, null)
+  await load()
+}
+
 export function setup(): void {
   void load()
 }
@@ -175,8 +181,8 @@ function OnSwitch({ account }: { account: Account }) {
 }
 
 function AccountCard({ account, lines }: { account: Account; lines: SwitchLines }) {
-  // An account that is off shows no gauges: its usage counts nowhere.
-  const windows = account.disabled ? [] : windowsOf(account)
+  // An account that is off shows no gauges, its usage counting nowhere, unless it is still the active one.
+  const windows = account.disabled && !account.active ? [] : windowsOf(account)
   return (
     <Box border={borderOf(account, lines, windows)} radius="lg" padding="sm" gap="sm" background={account.disabled ? 'muted' : 'card'}>
       <AccountHeader account={account} />
@@ -226,7 +232,7 @@ export default function Panel() {
           <Heading>Claude accounts</Heading>
           <Subtitle current={current} />
         </Box>
-        <IconButton icon="refresh" label="Refresh usage" variant="ghost" onPress={load} />
+        <IconButton icon="refresh" label="Refresh usage" variant="ghost" disabled={read(toggling)} onPress={refresh} />
       </Row>
       <Body current={current} />
       <Text muted size="sm">

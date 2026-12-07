@@ -63,7 +63,7 @@ void test('greys out an account that is off, without gauges, and sends a toggle 
     view.findAll({ type: 'Progress' }).map((gauge) => gauge.props['value']),
     [42, 61, 92]
   )
-  assert.equal(view.findAll({ type: 'Badge', text: 'Off' }).length, 1)
+  assert.ok(view.find({ type: 'Badge', text: 'Off' }))
   assert.deepEqual(
     view.findAll({ type: 'Switch' }).map((toggle) => toggle.props['checked']),
     [true, true, false]

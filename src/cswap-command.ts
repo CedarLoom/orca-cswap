@@ -50,7 +50,7 @@ export function createCswapRunner(execFile: ExecFile): (query: string) => Promis
         { shell: false, timeout: TIMEOUT_MS, maxBuffer: MAX_OUTPUT_BYTES, encoding: 'utf8', windowsHide: true },
         (error, stdout, stderr) => {
           // With --json, cswap prints its error envelope on stdout and exits non-zero: the parser reads it.
-          // enable and disable have no --json: their exit code alone tells a failure.
+          // enable and disable have no --json: a non-zero exit fails them even after output.
           if (stdout.trim() !== '' && (error === null || args.at(-1) === '--json')) resolve(stdout)
           else if (error?.code === 'ENOENT') reject(new Error('cswap was not found on PATH'))
           else reject(new Error(stderr.trim().split('\n')[0] || error?.message || `cswap ${query} printed nothing`))

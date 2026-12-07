@@ -232,20 +232,20 @@ async function switchOff(run: RunCswap, account: Account): Promise<void> {
   }
 }
 
-/** Switches the account on or off; true when cswap changed something. */
-async function setOn({ run, now }: WorkerDeps, input: SetOnInput): Promise<boolean> {
+/** Switches the account on or off. */
+async function setOn({ run, now }: WorkerDeps, input: SetOnInput): Promise<void> {
   const accounts = parseList(await run('list'), now())
   const account = accounts.find((candidate) => candidate.number === input.number)
   // A slot number from an older list may name another account now.
   if (account?.email !== input.email || account.organizationUuid !== input.organizationUuid) throw new Error('The account list changed: refresh and try again')
-  if (account.disabled !== input.on) return false
+  if (account.disabled !== input.on) return
   if (input.on) {
     await run(`enable ${account.number}`)
-    return true
+    return
   }
   if (!accounts.some((other) => other !== account && !other.disabled)) throw new Error(`${account.name} is the last account that is on. Switch another account on first.`)
+  // shortcut: the active flag is the list's, so cswap's auto-switch moving onto the account before the disable leaves it active and off (the panel shows both); upgrade once cswap disables and switches away in one command.
   await switchOff(run, account)
-  return true
 }
 
 export function createWorker(deps: WorkerDeps) {
@@ -255,18 +255,25 @@ export function createWorker(deps: WorkerDeps) {
       const readConfig = configReader(orca, deps.run)
       const ownLines: OwnLines = new Map()
       orca.panels.handle('cswap.accounts', () => listAccounts(orca, deps, readConfig))
-      const poll = (): Promise<void> =>
-        refreshStatus(orca, deps, readConfig, ownLines).catch((error: unknown) => orca.log(`Status refresh failed: ${message(error)}`))
+      // One refresh at a time: a toggle's refresh and the timer's must not cross, or the older reading lands last.
+      let polling: Promise<void> = Promise.resolve()
+      const poll = (): Promise<void> => {
+        polling = polling.then(() => refreshStatus(orca, deps, readConfig, ownLines)).catch((error: unknown) => orca.log(`Status refresh failed: ${message(error)}`))
+        return polling
+      }
       // One toggle at a time, so two cannot both pass the last-account check.
       let toggles: Promise<unknown> = Promise.resolve()
       orca.panels.handle('cswap.setOn', (input: unknown) => {
         const answer = toggles.then(async (): Promise<SetOnAnswer> => {
           if (!isSetOnInput(input)) return { ok: false, error: 'Not an account to switch on or off' }
           try {
-            if (await setOn(deps, input)) void poll()
+            await setOn(deps, input)
             return { ok: true }
           } catch (error) {
             return { ok: false, error: message(error) }
+          } finally {
+            // Also after a failure: a switch may have run before it.
+            void poll()
           }
         })
         toggles = answer
