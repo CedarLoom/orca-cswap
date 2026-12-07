@@ -320,21 +320,24 @@ void test('switches the active account off by switching away through the rotatio
 })
 
 void test('keeps the active account on when cswap did not switch away from it', async () => {
-  for (const result of [ERROR_ENVELOPE, switchResult(2, false), switchResult(2)]) {
+  const tries = [ERROR_ENVELOPE, switchResult(2, false), switchResult(2)].map(async (result) => {
     const { mounted, writes } = await start({ status: statusManaged(42), list: LIST, config: CONFIG, switch: result })
     const answer = await mounted.request('cswap.setOn', { ...WORK, on: false })
-    assert.equal(answer.ok, false)
-    assert.deepEqual(writes, ['switch'])
     await mounted.deactivate()
-  }
+    return { ok: answer.ok, writes }
+  })
+  assert.deepEqual(await Promise.all(tries), [
+    { ok: false, writes: ['switch'] },
+    { ok: false, writes: ['switch'] },
+    { ok: false, writes: ['switch'] }
+  ])
 })
 
 void test('refuses to switch off the last account that is on, and an account the list no longer holds at that slot', async () => {
   const { mounted, writes } = await start({ status: statusManaged(42), list: disabled(disabled(LIST), 3), config: CONFIG, switch: switchResult(3) })
-  for (const input of [{ ...WORK, on: false }, { ...WORK, email: 'lab@example.com', on: false }, { ...WORK, number: 3, on: true }]) {
-    const answer = await mounted.request('cswap.setOn', input)
-    assert.equal(answer.ok, false)
-  }
+  const inputs = [{ ...WORK, on: false }, { ...WORK, email: 'lab@example.com', on: false }, { ...WORK, number: 3, on: true }]
+  const answers = await Promise.all(inputs.map((input) => mounted.request('cswap.setOn', input)))
+  assert.deepEqual(answers.map((answer) => answer.ok), [false, false, false])
   assert.deepEqual(writes, [])
   await mounted.deactivate()
 })

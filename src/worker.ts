@@ -228,7 +228,7 @@ async function switchOff(run: RunCswap, account: Account): Promise<void> {
   try {
     await run(`disable ${account.number}`)
   } catch (error) {
-    throw new Error(account.active ? `Switched away from ${account.name}, but it is still on: ${message(error)}` : message(error))
+    throw new Error(account.active ? `Switched away from ${account.name}, but it is still on: ${message(error)}` : message(error), { cause: error })
   }
 }
 
