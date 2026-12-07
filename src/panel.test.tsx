@@ -3,7 +3,7 @@ import { assert, mockHost, mount, test } from 'orca/testing'
 import { LIST, NOW } from './cswap-fixtures'
 import { parseList } from './cswap-json'
 import * as panel from './panel'
-import type { AccountsAnswer } from './protocol'
+import type { AccountsAnswer, SetOnInput } from './protocol'
 
 const ACCOUNTS: AccountsAnswer = {
   ok: true,
@@ -42,5 +42,37 @@ void test('draws a gauge per usage window of each account and replaces them with
   assert.ok(view.find({ text: /accounts is not a list/ }))
   assert.deepEqual(view.errors, [])
   assert.deepEqual(view.refusals, [])
+  await view.unmount()
+})
+
+void test('greys out an account that is off, without gauges, and sends a toggle for the account it shows', async () => {
+  // Account 3 of LIST off: its 5-hour 12% and Fable 0% gauges go.
+  const answer: AccountsAnswer = { ...ACCOUNTS, accounts: parseList(LIST.replace('"number": 3,', '"number": 3, "disabled": true,'), NOW) }
+  const sent: SetOnInput[] = []
+  const host = mockHost({
+    requests: {
+      'cswap.accounts': () => answer,
+      'cswap.setOn': (input) => {
+        sent.push(input)
+        return { ok: false, error: 'refused by the worker' }
+      }
+    }
+  })
+  const view = await mount(panel, { host })
+  assert.deepEqual(
+    view.findAll({ type: 'Progress' }).map((gauge) => gauge.props['value']),
+    [42, 61, 92]
+  )
+  assert.equal(view.findAll({ type: 'Badge', text: 'Off' }).length, 1)
+  assert.deepEqual(
+    view.findAll({ type: 'Switch' }).map((toggle) => toggle.props['checked']),
+    [true, true, false]
+  )
+
+  await view.toggle({ label: '#2 on' })
+  assert.deepEqual(sent, [{ number: 2, email: 'work@example.com', organizationUuid: '00000000-0000-4000-8000-000000000002', on: false }])
+  // The refusal outlives the reload of the list that follows the toggle.
+  assert.ok(view.find({ text: 'refused by the worker' }))
+  assert.deepEqual(view.errors, [])
   await view.unmount()
 })

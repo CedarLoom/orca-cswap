@@ -1,11 +1,11 @@
 // The plugin's worker: Orca keeps it running while the plugin is enabled, because it has a status
 // bar item. It polls `cswap status --json`, `cswap list --json` and `cswap config list --json` for the
-// status bar and the alerts, and answers the panel's account list.
+// status bar and the alerts, answers the panel's account list, and switches an account on or off.
 import { execFile } from 'node:child_process'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { createCswapRunner, type RunCswap } from './cswap-command'
-import { parseConfig, parseList, parseStatus, type Account, type ActiveAccount, type AutoSwitchConfig } from './cswap-json'
-import type { AccountsAnswer } from './protocol'
+import { parseConfig, parseList, parseStatus, parseSwitch, type Account, type ActiveAccount, type AutoSwitchConfig } from './cswap-json'
+import type { AccountsAnswer, SetOnAnswer, SetOnInput } from './protocol'
 import { alertThresholds, nextAlert, type AlertThresholds } from './usage-alert'
 import { highestTone, isWatched, linesOf, paceText, percentText, resetText, windowsOf, type NamedWindow, type SwitchLines, type UsageTone } from './usage-windows'
 
@@ -216,6 +216,38 @@ async function listAccounts(orca: OrcaWorkerApi, { run, now }: WorkerDeps, readC
   }
 }
 
+function isSetOnInput(input: unknown): input is SetOnInput {
+  if (typeof input !== 'object' || input === null) return false
+  const { number, email, organizationUuid, on } = input as Partial<Record<keyof SetOnInput, unknown>>
+  return Number.isInteger(number) && Number(number) >= 1 && typeof email === 'string' && typeof organizationUuid === 'string' && typeof on === 'boolean'
+}
+
+/** Disables an account; an active one is first switched away from by cswap's rotation, which skips accounts that are off. */
+async function switchOff(run: RunCswap, account: Account): Promise<void> {
+  if (account.active && parseSwitch(await run('switch')) === account.number) throw new Error(`cswap switched to ${account.name} itself, so it stays on`)
+  try {
+    await run(`disable ${account.number}`)
+  } catch (error) {
+    throw new Error(account.active ? `Switched away from ${account.name}, but it is still on: ${message(error)}` : message(error))
+  }
+}
+
+/** Switches the account on or off; true when cswap changed something. */
+async function setOn({ run, now }: WorkerDeps, input: SetOnInput): Promise<boolean> {
+  const accounts = parseList(await run('list'), now())
+  const account = accounts.find((candidate) => candidate.number === input.number)
+  // A slot number from an older list may name another account now.
+  if (account?.email !== input.email || account.organizationUuid !== input.organizationUuid) throw new Error('The account list changed: refresh and try again')
+  if (account.disabled !== input.on) return false
+  if (input.on) {
+    await run(`enable ${account.number}`)
+    return true
+  }
+  if (!accounts.some((other) => other !== account && !other.disabled)) throw new Error(`${account.name} is the last account that is on. Switch another account on first.`)
+  await switchOff(run, account)
+  return true
+}
+
 export function createWorker(deps: WorkerDeps) {
   let stop: (() => void) | undefined
   return {
@@ -225,6 +257,21 @@ export function createWorker(deps: WorkerDeps) {
       orca.panels.handle('cswap.accounts', () => listAccounts(orca, deps, readConfig))
       const poll = (): Promise<void> =>
         refreshStatus(orca, deps, readConfig, ownLines).catch((error: unknown) => orca.log(`Status refresh failed: ${message(error)}`))
+      // One toggle at a time, so two cannot both pass the last-account check.
+      let toggles: Promise<unknown> = Promise.resolve()
+      orca.panels.handle('cswap.setOn', (input: unknown) => {
+        const answer = toggles.then(async (): Promise<SetOnAnswer> => {
+          if (!isSetOnInput(input)) return { ok: false, error: 'Not an account to switch on or off' }
+          try {
+            if (await setOn(deps, input)) void poll()
+            return { ok: true }
+          } catch (error) {
+            return { ok: false, error: message(error) }
+          }
+        })
+        toggles = answer
+        return answer
+      })
       stop = deps.every(POLL_MS, poll)
       await poll()
     },

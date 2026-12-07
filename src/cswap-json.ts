@@ -207,3 +207,11 @@ export function parseList(text: string, now: number): Account[] {
     return readAccount(row, field(row, 'active', isBoolean, 'a boolean'), now)
   })
 }
+
+/** The account `cswap switch --json` moved to; a switch that did not move throws cswap's message. */
+export function parseSwitch(text: string): number {
+  const payload = readPayload(text)
+  if (payload['switched'] !== true) throw new Error(`cswap did not switch: ${optional(payload['message'], isString) ?? 'no reason given'}`)
+  const to = payload['to']
+  return isObject(to) ? field(to, 'number', isInteger, 'an integer') : fail('to is not an object')
+}

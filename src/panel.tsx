@@ -1,5 +1,5 @@
-// Shows the accounts `cswap list --json` reports, one card each with a gauge per usage window; read
-// only. Orca compiles the JSX when the panel loads.
+// Shows the accounts `cswap list --json` reports, one card each with a gauge per usage window and a
+// switch that turns the account on or off. Orca compiles the JSX when the panel loads.
 import {
   atom,
   Badge,
@@ -20,6 +20,7 @@ import {
   set,
   Spinner,
   Stack,
+  Switch,
   Text,
   type IconName,
   type Tone
@@ -49,6 +50,31 @@ async function load(): Promise<void> {
   } catch (error) {
     set(answer, { ok: false, error: error instanceof Error ? error.message : String(error) })
   }
+}
+
+/** True while a toggle runs: every switch waits for it. */
+const toggling = atom(false)
+/** The last toggle's refusal or error, by account e-mail and organization, so the reload after it keeps it. */
+const toggleError = atom<{ key: string; text: string } | null>(null)
+
+function keyOf(account: Account): string {
+  return `${account.email}:${account.organizationUuid}`
+}
+
+async function setOn(account: Account, on: boolean): Promise<void> {
+  const { number, email, organizationUuid } = account
+  set(toggling, true)
+  set(toggleError, null)
+  try {
+    // A switch away and a cswap list may each take cswap's 30 s.
+    const result = await plugin.request('cswap.setOn', { number, email, organizationUuid, on }, { timeoutMs: 120_000 })
+    if (!result.ok) set(toggleError, { key: keyOf(account), text: result.error })
+  } catch (error) {
+    set(toggleError, { key: keyOf(account), text: error instanceof Error ? error.message : String(error) })
+  } finally {
+    set(toggling, false)
+  }
+  await load()
 }
 
 export function setup(): void {
@@ -94,6 +120,7 @@ function AccountHeader({ account }: { account: Account }) {
         </Text>
       </Box>
       {account.active ? <Badge tone="accent">Active</Badge> : null}
+      {account.disabled ? <Badge>Off</Badge> : null}
     </Row>
   )
 }
@@ -132,11 +159,28 @@ function borderOf(account: Account, lines: SwitchLines, windows: readonly NamedW
   return highestTone(windows, lines) === 'neutral' ? true : 'warning'
 }
 
-function AccountCard({ account, lines }: { account: Account; lines: SwitchLines }) {
-  const windows = windowsOf(account)
+/** An account that is off takes no part in switching, rotation or usage: cswap's disabled flag. */
+function OnSwitch({ account }: { account: Account }) {
+  const error = read(toggleError)
   return (
-    <Box border={borderOf(account, lines, windows)} radius="lg" padding="sm" gap="sm" background="card">
+    <>
+      <Switch label={`#${account.number} on`} checked={!account.disabled} disabled={read(toggling)} onChange={(on) => void setOn(account, on)} />
+      {error?.key === keyOf(account) ? (
+        <Text tone="danger" size="sm">
+          {error.text}
+        </Text>
+      ) : null}
+    </>
+  )
+}
+
+function AccountCard({ account, lines }: { account: Account; lines: SwitchLines }) {
+  // An account that is off shows no gauges: its usage counts nowhere.
+  const windows = account.disabled ? [] : windowsOf(account)
+  return (
+    <Box border={borderOf(account, lines, windows)} radius="lg" padding="sm" gap="sm" background={account.disabled ? 'muted' : 'card'}>
       <AccountHeader account={account} />
+      <OnSwitch account={account} />
       <LoginNotice account={account} />
       {/* As many gauges per row as fit at 8rem each: three fixed columns overlap in a narrow panel. */}
       <Grid minItemWidth="sm" gap="sm">
@@ -186,7 +230,7 @@ export default function Panel() {
       </Row>
       <Body current={current} />
       <Text muted size="sm">
-        Read-only view. Switch accounts with cswap in a terminal.
+        Switch between accounts with cswap in a terminal.
       </Text>
     </Stack>
   )
