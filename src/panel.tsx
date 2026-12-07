@@ -64,7 +64,8 @@ function Gauge({ window, lines }: { window: NamedWindow; lines: SwitchLines }) {
   const tinted = tone !== 'neutral'
   return (
     <Box gap="xs" padding="xs" radius="md" border={tinted ? tone : false} background={tinted ? tone : 'none'}>
-      <Row justify="between" align="center" gap="xs">
+      {/* A long model name pushes the percentage to its own line instead of breaking it. */}
+      <Row justify="between" align="center" gap="xs" wrap>
         <Button variant="ghost" size="xs" icon={ICONS[window.kind]} tone={tone} tooltip={windowDetails(window, env.locale)}>
           {window.short}
         </Button>
