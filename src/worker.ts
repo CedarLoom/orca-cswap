@@ -256,9 +256,18 @@ export function createWorker(deps: WorkerDeps) {
       const ownLines: OwnLines = new Map()
       orca.panels.handle('cswap.accounts', () => listAccounts(orca, deps, readConfig))
       // One refresh at a time: a toggle's refresh and the timer's must not cross, or the older reading lands last.
+      // At most one waits; it reads cswap when it starts, so later calls share it.
       let polling: Promise<void> = Promise.resolve()
+      let waiting = false
       const poll = (): Promise<void> => {
-        polling = polling.then(() => refreshStatus(orca, deps, readConfig, ownLines)).catch((error: unknown) => orca.log(`Status refresh failed: ${message(error)}`))
+        if (waiting) return polling
+        waiting = true
+        polling = polling
+          .then(() => {
+            waiting = false
+            return refreshStatus(orca, deps, readConfig, ownLines)
+          })
+          .catch((error: unknown) => orca.log(`Status refresh failed: ${message(error)}`))
         return polling
       }
       // One toggle at a time, so two cannot both pass the last-account check.
