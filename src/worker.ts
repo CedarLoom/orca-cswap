@@ -139,18 +139,19 @@ async function alertWindow(orca: OrcaWorkerApi, account: Account, window: NamedW
   const key = `alert:${account.email}:${account.organizationUuid}:${window.id}`
   const wasAbove = (await orca.storage.get(key)) === true
   const { above, notify } = nextAlert(wasAbove, pct, threshold)
-  if (notify && watched) {
+  // An inactive account or an unwatched window only clears its marker, so it alerts once active and watched again above its point.
+  const alerting = watched && account.active
+  if (notify && alerting) {
     await orca.host.call('notifications.show', alertText(account, window, pct, { threshold, autoSwitch: !session || thresholds.autoSwitch }))
   }
   // Written after the notification, so a failed one is tried again on the next poll.
-  // An unwatched window only clears its marker, so it alerts once watched again above its point.
-  if (above !== wasAbove && (watched || !above)) await orca.storage.set(key, above)
+  if (above !== wasAbove && (alerting || !above)) await orca.storage.set(key, above)
 }
 
-async function alertOnCrossing(orca: OrcaWorkerApi, active: ActiveAccount, thresholds: AlertThresholds): Promise<void> {
-  if (active.kind !== 'managed') return
-  const { account } = active
-  await Promise.all(windowsOf(account).map((window) => alertWindow(orca, account, window, thresholds)))
+/** `inactive`: the listed accounts that are not active, each with its own alert points. */
+async function alertOnCrossing(orca: OrcaWorkerApi, active: ActiveAccount, thresholds: AlertThresholds, inactive: [Account, AlertThresholds][]): Promise<void> {
+  const accounts: [Account, AlertThresholds][] = active.kind === 'managed' ? [[active.account, thresholds], ...inactive] : inactive
+  await Promise.all(accounts.flatMap(([account, points]) => windowsOf(account).map((window) => alertWindow(orca, account, window, points))))
 }
 
 /**
@@ -177,6 +178,7 @@ async function refreshStatus(orca: OrcaWorkerApi, { run, now }: WorkerDeps, read
     return
   }
   let listError: string | null = null
+  let inactive: [Account, AlertThresholds][] = []
   // Without the list, the active account's own `relogin_required` from `cswap status` still warns,
   // and a renewed one still clears its notified marker.
   let accounts: Account[] = active.kind === 'managed' ? [active.account] : []
@@ -189,6 +191,9 @@ async function refreshStatus(orca: OrcaWorkerApi, { run, now }: WorkerDeps, read
     // A healthy one stays in, so its notified marker is cleared.
     const listed = parseList(await run('list'), now())
     for (const account of listed) ownLines.set(accountKey(account), account.threshold)
+    // The status account is the active one even when the list, read later, says otherwise.
+    const activeKey = active.kind === 'managed' ? accountKey(active.account) : null
+    inactive = listed.filter((account) => !account.active && accountKey(account) !== activeKey).map((account) => [account, alertThresholds(linesOf(account.threshold, config), override)])
     accounts = listed.filter((account) => account.active || !account.disabled || !account.loginExpired)
     expired = accounts.filter((account) => account.loginExpired)
   } catch (error) {
@@ -200,7 +205,7 @@ async function refreshStatus(orca: OrcaWorkerApi, { run, now }: WorkerDeps, read
   let view = activeView(active, thresholds.lines)
   if (listError !== null) view = { ...view, tooltip: `Sign-ins not checked: ${listError}\n${view.tooltip}` }
   await showStatus(orca, view, expired)
-  await alertOnCrossing(orca, active, thresholds)
+  await alertOnCrossing(orca, active, thresholds, inactive)
   await Promise.all(accounts.map((account) => notifySignIn(orca, account)))
 }
 

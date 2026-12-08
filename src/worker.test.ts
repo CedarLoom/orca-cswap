@@ -222,6 +222,35 @@ void test('does not alert a model group cswap does not move on', async () => {
   assert.deepEqual(alerts, [])
 })
 
+/** LIST with lab, account 3, active, and work, account 2, not active at `fiveHour` percent of its 5 hours. */
+function workInactive(fiveHour: number): string {
+  return LIST.replace('"active": true', '"active": false')
+    .replace(/("email": "lab@example.com",[^}]*?"active": )false/, '$1true')
+    .replace('"pct": 42,', `"pct": ${fiveHour},`)
+}
+
+void test('alerts an account only while it is active, and again once its usage fell below its point while it was not', async () => {
+  const labActive = statusManaged(20)
+    .replace('"number":2', '"number":3')
+    .replace('work@example.com', 'lab@example.com')
+    .replace('00000000-0000-4000-8000-000000000002', '')
+  const output = { status: labActive, list: workInactive(86), config: CONFIG }
+  const { host, mounted, poll } = await start(output)
+  const pollWith = async (status: string, list: string): Promise<void> => {
+    output.status = status
+    output.list = list
+    await poll()
+  }
+  await pollWith(statusManaged(87), LIST)
+  await pollWith(labActive, workInactive(42))
+  await pollWith(statusManaged(85), LIST)
+  assert.deepEqual(
+    notified(host).filter((title) => !title.startsWith('Sign in')),
+    ['Claude usage at 87%: Session, 5 hours', 'Claude usage at 85%: Session, 5 hours']
+  )
+  await mounted.deactivate()
+})
+
 void test('alerts a model group named again above its point after it reset while not named', async () => {
   const output = { status: statusManaged(42, 31, 96), list: NO_ACCOUNTS, config: autoSwitchConfig(90, null, 'Fable') }
   const { host, mounted, poll } = await start(output, null)
