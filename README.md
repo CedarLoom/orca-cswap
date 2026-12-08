@@ -28,7 +28,7 @@ Claude limits how much each account may use in a window of time: one window of 5
 | Place | What it shows |
 | --- | --- |
 | Status bar, at the bottom of Orca | The active account and the percent used per window, such as `work: 5h 40%, Week 12%`. The account shows by its cswap alias, else its e-mail address. It updates once a minute. Hover for each window's reset time. For a weekly window, it also tells whether the usage lasts until then at the current rate. |
-| Panel | One card per account in cswap: its plan, a bar per window with the time to reset, the active account marked, and a switch that turns the account on or off. Press Refresh to read again. |
+| Panel | One card per account in cswap: its plan, a bar per window with the time to reset, the active account marked, a switch that turns the account on or off, and a **Sign in again** button on an account that needs a new sign-in. Press Refresh to read again. |
 | Notifications | A desktop notification when auto-switch did not switch: the active account is still in use 5 points past cswap's switch line for a window. With the plugin setting **5-hour usage alert (%)** set, the 5-hour window alerts at that level instead, as a plain usage alert. Also one when an account needs a new sign-in. |
 
 ## Colors and alerts
@@ -51,9 +51,11 @@ When the saved sign-in of an account in cswap has expired, the plugin:
 
 - starts the status bar text with `Sign in #N`, where N is the account's number in cswap, and turns it amber (or keeps it red);
 - sends one desktop notification, and another only if the sign-in expires again later;
-- shows the command to run in that account's card.
+- shows a **Sign in again** button in that account's card, and the command to run in a terminal instead.
 
-Run `cswap login N` in a terminal to sign in again. An account that is off still shows the command in its card. The status bar and the notification skip it while it is not the active one.
+**Sign in again** runs `cswap login N`, which opens no browser: the card shows the sign-in link it prints. Open the link in a browser window where that account can sign in. A window already signed in to claude.ai signs in that account without asking, so use a private window for another one. Enter the code the page shows in the card's field. cswap refuses a sign-in as another account and changes nothing. Once cswap reports the account as fine, the card shows it as fine. A sign-in not finished within 15 minutes stops.
+
+`cswap login N` in a terminal does the same. An account that is off still shows the button in its card. The status bar and the notification skip it while it is not the active one.
 
 ## Turning an account off
 

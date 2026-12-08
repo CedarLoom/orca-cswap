@@ -1,5 +1,6 @@
-// Shows the accounts `cswap list --json` reports, one card each with a gauge per usage window and a
-// switch that turns the account on or off. Orca compiles the JSX when the panel loads.
+// Shows the accounts `cswap list --json` reports, one card each with a gauge per usage window, a
+// switch that turns the account on or off, and a sign-in button where cswap needs a new sign-in.
+// Orca compiles the JSX when the panel loads.
 import {
   atom,
   Badge,
@@ -12,6 +13,8 @@ import {
   Grid,
   Heading,
   IconButton,
+  Input,
+  Link,
   plugin,
   Progress,
   read,
@@ -22,7 +25,9 @@ import {
   Stack,
   Switch,
   Text,
+  update,
   type IconName,
+  type PanelContext,
   type Tone
 } from 'orca'
 import type { Account } from './cswap-json'
@@ -83,7 +88,46 @@ async function refresh(): Promise<void> {
   await load()
 }
 
-export function setup(): void {
+/** The sign-in this panel started: `link` once `cswap login` printed it, `running` until it ends. */
+type SignIn = { key: string; running: boolean; link: string | null; error: string | null }
+const signIn = atom<SignIn | null>(null)
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+async function signInAgain(account: Account): Promise<void> {
+  const key = keyOf(account)
+  const { number, email, organizationUuid } = account
+  set(signIn, { key, running: true, link: null, error: null })
+  try {
+    // A cswap list and Claude Code's start come before the link.
+    const result = await plugin.request('cswap.login', { number, email, organizationUuid }, { timeoutMs: 120_000 })
+    set(signIn, result.ok ? { key, running: true, link: result.link, error: null } : { key, running: false, link: null, error: result.error })
+  } catch (error) {
+    set(signIn, { key, running: false, link: null, error: errorText(error) })
+  }
+}
+
+async function sendCode(code: string): Promise<void> {
+  let error: string | null = null
+  try {
+    const result = await plugin.request('cswap.loginCode', { code: code.trim() })
+    if (!result.ok) error = result.error
+  } catch (failure) {
+    error = errorText(failure)
+  }
+  update(signIn, (current) => (current === null ? null : { ...current, error }))
+}
+
+export function setup(ctx: PanelContext): void {
+  // The worker keeps `cswap login` running until the sign-in ends, then tells the panel.
+  ctx.subscriptions.push(
+    plugin.on('cswap.loginEnded', (outcome) => {
+      update(signIn, (current) => (outcome.ok || current === null ? null : { ...current, running: false, link: null, error: outcome.error }))
+      void load()
+    })
+  )
   void load()
 }
 
@@ -132,11 +176,56 @@ function AccountHeader({ account }: { account: Account }) {
   )
 }
 
+/** The link `cswap login` printed and the field for the code its page shows. */
+function SignInSteps({ account, link }: { account: Account; link: string }) {
+  return (
+    <Stack gap="xs">
+      <Text size="sm">
+        {`Open this link in a browser window where ${account.name} can sign in, a private window if another account is signed in there, then enter the code the page shows.`}
+      </Text>
+      <Link href={link}>{link}</Link>
+      <Input label="Code from the sign-in page" onSubmit={(code) => void sendCode(code)} />
+    </Stack>
+  )
+}
+
+function SignInAgain({ account }: { account: Account }) {
+  const current = read(signIn)
+  const mine = current?.key === keyOf(account) ? current : null
+  return (
+    <>
+      <Row>
+        <Button size="sm" icon="link" disabled={current?.running === true} onPress={() => void signInAgain(account)}>
+          Sign in again
+        </Button>
+      </Row>
+      {mine === null ? null : <SignInProgress account={account} mine={mine} />}
+    </>
+  )
+}
+
+function SignInProgress({ account, mine }: { account: Account; mine: SignIn }) {
+  return (
+    <>
+      {mine.running && mine.link === null ? <Spinner label="Starting cswap login" /> : null}
+      {mine.link === null ? null : <SignInSteps account={account} link={mine.link} />}
+      {mine.error === null ? null : (
+        <Text tone="danger" size="sm">
+          {mine.error}
+        </Text>
+      )}
+    </>
+  )
+}
+
 function LoginNotice({ account }: { account: Account }) {
   if (account.loginExpired) {
     return (
       <Callout tone="danger" icon="warning" title="Login expired">
-        Run <Code>{`cswap login ${account.number}`}</Code> in a terminal.
+        <SignInAgain account={account} />
+        <Text size="sm">
+          Or run <Code>{`cswap login ${account.number}`}</Code> in a terminal.
+        </Text>
       </Callout>
     )
   }

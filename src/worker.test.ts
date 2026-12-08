@@ -1,6 +1,6 @@
 // Runs the worker's activate(orca) over a mock host, with recorded cswap output in place of cswap.
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
-import type { CswapQuery } from './cswap-command'
+import type { CswapLogin, CswapQuery } from './cswap-command'
 import { autoSwitchConfig, ERROR_ENVELOPE, LIST, NOW, STATUS_EXPIRED, statusManaged, switchResult } from './cswap-fixtures'
 import { createWorker } from './worker'
 
@@ -21,7 +21,9 @@ type Output = { status: string; list: string; config: string; switch?: string }
 async function start(output: Output, usageThreshold: number | null = 80) {
   let tick = idle
   const writes: CswapQuery[] = []
+  const signIn = fakeSignIn()
   const worker = createWorker({
+    login: signIn.begin,
     run: async (query) => {
       if (query === 'status' || query === 'list' || query === 'config') return output[query]
       writes.push(query)
@@ -35,8 +37,39 @@ async function start(output: Output, usageThreshold: number | null = 80) {
   })
   const host = mockHost({ settings: usageThreshold === null ? {} : { usageThreshold } })
   const mounted = await mountWorker({ default: worker.activate, deactivate: worker.deactivate }, { host })
-  return { host, mounted, writes, poll: () => tick() }
+  return { host, mounted, writes, signIn, poll: () => tick() }
 }
+
+const SIGN_IN_LINK = 'https://claude.com/cai/oauth/authorize?code=true&state=s1'
+
+/** Stands in for `cswap login N`: `started` records each slot, `typed` each code, `end` ends the latest. */
+function fakeSignIn() {
+  const started: number[] = []
+  const typed: string[] = []
+  const stopped: number[] = []
+  let finish: ((error?: Error) => void) | undefined
+  const begin = (number: number): CswapLogin => {
+    started.push(number)
+    const ended = new Promise<void>((resolve, reject) => {
+      finish = (error) => (error === undefined ? resolve() : reject(error))
+    })
+    return {
+      link: Promise.resolve(SIGN_IN_LINK),
+      ended,
+      send: (code) => typed.push(code),
+      stop: () => stopped.push(number)
+    }
+  }
+  return { begin, started, typed, stopped, end: (error?: Error) => finish?.(error) }
+}
+
+/** Lets the worker's handling of a sign-in's end run. */
+async function settle(): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, 0))
+}
+
+/** Account 1 of LIST, which needs a new sign-in. */
+const PERSONAL = { number: 1, email: 'personal@example.com', organizationUuid: '' }
 
 function isStatusUpdate(call: unknown): call is { text: string; tone: string } {
   return (
@@ -392,4 +425,48 @@ void test('switches an account on with cswap enable alone, and an account alread
   assert.deepEqual(await mounted.request('cswap.setOn', { ...personal, on: true }), { ok: true })
   assert.deepEqual(writes, ['enable 1'])
   await mounted.deactivate()
+})
+
+void test('signs in again with cswap login N, types the code into it while it runs, and posts ok once cswap list reports the account fine', async () => {
+  const output = { status: statusManaged(42), list: LIST, config: CONFIG }
+  const { mounted, signIn } = await start(output)
+  assert.deepEqual(await mounted.request('cswap.login', PERSONAL), { ok: true, link: SIGN_IN_LINK })
+  assert.deepEqual(await mounted.request('cswap.loginCode', { code: 'abc#123' }), { ok: true })
+  // Asked again, as a reopened panel does, it answers the running sign-in.
+  assert.deepEqual(await mounted.request('cswap.login', PERSONAL), { ok: true, link: SIGN_IN_LINK })
+  const other = await mounted.request('cswap.login', { ...PERSONAL, number: 3, email: 'lab@example.com' })
+  assert.equal(other.ok, false)
+  assert.deepEqual([signIn.started, signIn.typed, signIn.stopped], [[1], ['abc#123'], []])
+
+  output.list = LIST.replace('2026-11-30T09:00:00Z', '2027-02-01T09:00:00Z')
+  signIn.end()
+  await settle()
+  assert.deepEqual(mounted.posts, [{ event: 'cswap.loginEnded', payload: { ok: true } }])
+  assert.deepEqual(await mounted.request('cswap.loginCode', { code: 'abc#123' }), { ok: false, error: 'No sign-in is running' })
+  await mounted.deactivate()
+})
+
+void test('refuses a sign-in for an account that does not need one or is not at that slot, and a code that would end the line', async () => {
+  const { mounted, signIn } = await start({ status: statusManaged(42), list: LIST, config: CONFIG })
+  const answers = await Promise.all([WORK, { ...PERSONAL, number: 3 }].map((input) => mounted.request('cswap.login', input)))
+  assert.deepEqual(answers.map((answer) => answer.ok), [false, false])
+  assert.deepEqual(signIn.started, [])
+  await mounted.request('cswap.login', PERSONAL)
+  const codes = await Promise.all(['abc 123', 'abc\n123', ''].map((code) => mounted.request('cswap.loginCode', { code })))
+  assert.deepEqual(codes.map((answer) => answer.ok), [false, false, false])
+  assert.deepEqual(signIn.typed, [])
+  await mounted.deactivate()
+})
+
+void test('posts the failure of a sign-in that ended while cswap still lists the account as needing one, and stops a running one on deactivate', async () => {
+  const { mounted, signIn } = await start({ status: statusManaged(42), list: LIST, config: CONFIG })
+  await mounted.request('cswap.login', PERSONAL)
+  signIn.end()
+  await settle()
+  const [ended] = mounted.posts
+  assert.match(JSON.stringify(ended?.payload), /"ok":false.*still reports that personal@example\.com needs a new sign-in/)
+  await mounted.request('cswap.login', PERSONAL)
+  await mounted.deactivate()
+  await settle()
+  assert.deepEqual([signIn.started, signIn.stopped], [[1, 1], [1]])
 })

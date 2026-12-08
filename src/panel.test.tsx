@@ -3,7 +3,7 @@ import { assert, mockHost, mount, test } from 'orca/testing'
 import { LIST, NOW } from './cswap-fixtures'
 import { parseList } from './cswap-json'
 import * as panel from './panel'
-import type { AccountsAnswer, SetOnInput } from './protocol'
+import type { AccountRef, AccountsAnswer, SetOnInput } from './protocol'
 
 const ACCOUNTS: AccountsAnswer = {
   ok: true,
@@ -74,5 +74,41 @@ void test('greys out an account that is off, without gauges, and sends a toggle 
   // The refusal outlives the reload of the list that follows the toggle.
   assert.ok(view.find({ text: 'refused by the worker' }))
   assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+void test('signs in again from the card that needs it: shows the link cswap login printed, sends the code, and shows the account fine once the sign-in ended', async () => {
+  const link = 'https://claude.com/cai/oauth/authorize?code=true&state=s1'
+  let answer: AccountsAnswer = ACCOUNTS
+  const started: AccountRef[] = []
+  const codes: string[] = []
+  const host = mockHost({
+    requests: {
+      'cswap.accounts': () => answer,
+      'cswap.login': (input) => {
+        started.push(input)
+        return { ok: true, link }
+      },
+      'cswap.loginCode': ({ code }) => {
+        codes.push(code)
+        return { ok: true }
+      }
+    }
+  })
+  const view = await mount(panel, { host })
+  // Account 1 of LIST needs a new sign-in; accounts 2 and 3 do not.
+  assert.equal(view.findAll({ type: 'Button', text: 'Sign in again' }).length, 1)
+  await view.press({ type: 'Button', text: 'Sign in again' })
+  assert.deepEqual(started, [{ number: 1, email: 'personal@example.com', organizationUuid: '' }])
+  assert.equal(view.find({ type: 'Link' })?.props['href'], link)
+  await view.type({ label: 'Code from the sign-in page' }, ' abc#123 ', { submit: true })
+  assert.deepEqual(codes, ['abc#123'])
+
+  answer = { ...ACCOUNTS, accounts: parseList(LIST.replace('2026-11-30T09:00:00Z', '2027-02-01T09:00:00Z'), NOW) }
+  await view.post('cswap.loginEnded', { ok: true })
+  assert.deepEqual(view.findAll({ type: 'Button', text: 'Sign in again' }), [])
+  assert.deepEqual(view.findAll({ type: 'Link' }), [])
+  assert.deepEqual(view.errors, [])
+  assert.deepEqual(view.refusals, [])
   await view.unmount()
 })

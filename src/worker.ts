@@ -1,11 +1,12 @@
 // The plugin's worker: Orca keeps it running while the plugin is enabled, because it has a status
 // bar item. It polls `cswap status --json`, `cswap list --json` and `cswap config list --json` for the
-// status bar and the alerts, answers the panel's account list, and switches an account on or off.
-import { execFile } from 'node:child_process'
+// status bar and the alerts, answers the panel's account list, switches an account on or off, and runs
+// `cswap login N` for the panel's sign-in button.
+import { execFile, spawn } from 'node:child_process'
 import type { OrcaWorkerApi } from 'orca/worker'
-import { createCswapRunner, type RunCswap } from './cswap-command'
+import { createCswapRunner, startCswapLogin, type CswapLogin, type RunCswap } from './cswap-command'
 import { parseConfig, parseList, parseStatus, parseSwitch, type Account, type ActiveAccount, type AutoSwitchConfig } from './cswap-json'
-import type { AccountsAnswer, SetOnAnswer, SetOnInput } from './protocol'
+import type { AccountRef, AccountsAnswer, LoginAnswer, LoginCodeInput, Outcome, SetOnInput } from './protocol'
 import { alertThresholds, nextAlert, type AlertThresholds } from './usage-alert'
 import { highestTone, isWatched, linesOf, paceText, percentText, resetText, windowsOf, type NamedWindow, type SwitchLines, type UsageTone } from './usage-windows'
 
@@ -18,6 +19,8 @@ const MAX_TOOLTIP = 256
 
 export type WorkerDeps = {
   run: RunCswap
+  /** Starts `cswap login N`. */
+  login: (number: number) => CswapLogin
   /** Calls `task` every `ms` until the returned function stops it. */
   every: (ms: number, task: () => Promise<void>) => () => void
   /** Milliseconds since the epoch. */
@@ -107,7 +110,7 @@ async function notifySignIn(orca: OrcaWorkerApi, account: Account): Promise<void
   if (account.loginExpired && !wasExpired) {
     await orca.host.call('notifications.show', {
       title: `Sign in again to ${account.name}`,
-      body: `The stored login of ${account.name} has expired. Run cswap login ${account.number} in a terminal; until then cswap cannot use it.`
+      body: `The stored login of ${account.name} has expired. Sign in again from the cswap panel, or run cswap login ${account.number} in a terminal; until then cswap cannot use it.`
     })
   }
   // Written after the notification, so a failed one is tried again on the next poll.
@@ -160,7 +163,7 @@ async function alertOnCrossing(orca: OrcaWorkerApi, active: ActiveAccount, thres
  */
 type OwnLines = Map<string, number | null>
 
-function accountKey(account: Account): string {
+function accountKey(account: Pick<Account, 'email' | 'organizationUuid'>): string {
   return `${account.email}:${account.organizationUuid}`
 }
 
@@ -223,10 +226,51 @@ async function listAccounts(orca: OrcaWorkerApi, { run, now }: WorkerDeps, readC
   }
 }
 
-function isSetOnInput(input: unknown): input is SetOnInput {
+function isAccountRef(input: unknown): input is AccountRef {
   if (typeof input !== 'object' || input === null) return false
-  const { number, email, organizationUuid, on } = input as Partial<Record<keyof SetOnInput, unknown>>
-  return Number.isInteger(number) && Number(number) >= 1 && typeof email === 'string' && typeof organizationUuid === 'string' && typeof on === 'boolean'
+  const { number, email, organizationUuid } = input as Partial<Record<keyof AccountRef, unknown>>
+  return Number.isInteger(number) && Number(number) >= 1 && typeof email === 'string' && typeof organizationUuid === 'string'
+}
+
+function isSetOnInput(input: unknown): input is SetOnInput {
+  return isAccountRef(input) && 'on' in input && typeof input.on === 'boolean'
+}
+
+/** One sign-in code: what the sign-in page shows, without spaces or control characters, which would end the line early. */
+function isLoginCode(input: unknown): input is LoginCodeInput {
+  if (typeof input !== 'object' || input === null) return false
+  const { code } = input as Partial<Record<'code', unknown>>
+  return typeof code === 'string' && code.length <= 512 && /^[^\s\p{Cc}]+$/u.test(code)
+}
+
+/** The account at `ref`'s slot; a slot number from an older list may name another account now. */
+function atSlot(accounts: readonly Account[], ref: AccountRef): Account {
+  const account = accounts.find((candidate) => candidate.number === ref.number)
+  if (account?.email !== ref.email || account.organizationUuid !== ref.organizationUuid) throw new Error('The account list changed: refresh and try again')
+  return account
+}
+
+async function listedAccount({ run, now }: WorkerDeps, ref: AccountRef): Promise<Account> {
+  return atSlot(parseList(await run('list'), now()), ref)
+}
+
+/** Starts `cswap login N` for an account that needs it: on a healthy one, cswap would replace a working login. */
+async function startLogin(deps: WorkerDeps, ref: AccountRef): Promise<CswapLogin> {
+  const account = await listedAccount(deps, ref)
+  if (!account.loginExpired) throw new Error(`${account.name} does not need a new sign-in`)
+  return deps.login(account.number)
+}
+
+/** The login ended well only when cswap no longer reports the account as needing a new sign-in. */
+async function finishLogin(deps: WorkerDeps, ref: AccountRef, login: CswapLogin): Promise<Outcome> {
+  try {
+    await login.ended
+    const account = await listedAccount(deps, ref)
+    if (account.loginExpired) throw new Error(`cswap still reports that ${account.name} needs a new sign-in`)
+    return { ok: true }
+  } catch (error) {
+    return { ok: false, error: message(error) }
+  }
 }
 
 /** Disables an account; an active one is first switched away from by cswap's rotation, which skips accounts that are off. */
@@ -242,9 +286,7 @@ async function switchOff(run: RunCswap, account: Account): Promise<void> {
 /** Switches the account on or off. */
 async function setOn({ run, now }: WorkerDeps, input: SetOnInput): Promise<void> {
   const accounts = parseList(await run('list'), now())
-  const account = accounts.find((candidate) => candidate.number === input.number)
-  // A slot number from an older list may name another account now.
-  if (account?.email !== input.email || account.organizationUuid !== input.organizationUuid) throw new Error('The account list changed: refresh and try again')
+  const account = atSlot(accounts, input)
   if (account.disabled !== input.on) return
   if (input.on) {
     await run(`enable ${account.number}`)
@@ -255,8 +297,52 @@ async function setOn({ run, now }: WorkerDeps, input: SetOnInput): Promise<void>
   await switchOff(run, account)
 }
 
+type SignIn = { key: string; started: Promise<CswapLogin> }
+
+/** Answers the panel's sign-in requests, one `cswap login` at a time as cswap allows; returns what stops the running one. */
+function handleSignIn(orca: OrcaWorkerApi, deps: WorkerDeps, poll: () => Promise<void>): () => void {
+  let current: SignIn | null = null
+  const begin = (ref: AccountRef): SignIn => {
+    const signIn = { key: accountKey(ref), started: startLogin(deps, ref) }
+    current = signIn
+    const end = (): void => {
+      if (current === signIn) current = null
+    }
+    // A failed start reaches the panel as the answer to its request.
+    void signIn.started.then(async (login) => {
+      const outcome = await finishLogin(deps, ref, login)
+      end()
+      orca.panels.post('cswap.loginEnded', outcome)
+      void poll()
+    }, end)
+    return signIn
+  }
+  orca.panels.handle('cswap.login', async (input: unknown): Promise<LoginAnswer> => {
+    if (!isAccountRef(input)) return { ok: false, error: 'Not an account to sign in' }
+    const signIn = current ?? begin(input)
+    if (signIn.key !== accountKey(input)) return { ok: false, error: 'Another sign-in is running: finish it first' }
+    try {
+      return { ok: true, link: await (await signIn.started).link }
+    } catch (error) {
+      return { ok: false, error: message(error) }
+    }
+  })
+  orca.panels.handle('cswap.loginCode', async (input: unknown): Promise<Outcome> => {
+    if (!isLoginCode(input)) return { ok: false, error: 'Not a sign-in code' }
+    if (current === null) return { ok: false, error: 'No sign-in is running' }
+    try {
+      ;(await current.started).send(input.code)
+      return { ok: true }
+    } catch (error) {
+      return { ok: false, error: message(error) }
+    }
+  })
+  return () => void current?.started.then((login) => login.stop(), () => {})
+}
+
 export function createWorker(deps: WorkerDeps) {
   let stop: (() => void) | undefined
+  let stopSignIn: (() => void) | undefined
   return {
     activate: async (orca: OrcaWorkerApi): Promise<void> => {
       const readConfig = configReader(orca, deps.run)
@@ -280,7 +366,7 @@ export function createWorker(deps: WorkerDeps) {
       // One toggle at a time, so two cannot both pass the last-account check.
       let toggles: Promise<unknown> = Promise.resolve()
       orca.panels.handle('cswap.setOn', (input: unknown) => {
-        const answer = toggles.then(async (): Promise<SetOnAnswer> => {
+        const answer = toggles.then(async (): Promise<Outcome> => {
           if (!isSetOnInput(input)) return { ok: false, error: 'Not an account to switch on or off' }
           try {
             await setOn(deps, input)
@@ -295,17 +381,20 @@ export function createWorker(deps: WorkerDeps) {
         toggles = answer
         return answer
       })
+      stopSignIn = handleSignIn(orca, deps, poll)
       stop = deps.every(POLL_MS, poll)
       await poll()
     },
     deactivate: (): void => {
       stop?.()
+      stopSignIn?.()
     }
   }
 }
 
 const worker = createWorker({
   run: createCswapRunner(execFile),
+  login: (number) => startCswapLogin(spawn, number),
   every: (ms, task) => {
     const timer = setInterval(() => void task(), ms)
     return () => clearInterval(timer)
