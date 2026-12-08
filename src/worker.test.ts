@@ -251,6 +251,20 @@ void test('alerts an account only while it is active, and again once its usage f
   await mounted.deactivate()
 })
 
+void test('alerts a model group named again above its point after it reset while not named', async () => {
+  const output = { status: statusManaged(42, 31, 96), list: NO_ACCOUNTS, config: autoSwitchConfig(90, null, 'Fable') }
+  const { host, mounted, poll } = await start(output, null)
+  output.config = CONFIG
+  output.status = statusManaged(42, 31, 10)
+  await poll()
+  output.status = statusManaged(42, 31, 96)
+  await poll()
+  output.config = autoSwitchConfig(90, null, 'Fable')
+  await poll()
+  assert.deepEqual(notified(host), ['Auto-switch did not switch: Week, Fable at 96%', 'Auto-switch did not switch: Week, Fable at 96%'])
+  await mounted.deactivate()
+})
+
 void test('warns in the status bar and notifies once when an account that is not active needs a new sign-in', async () => {
   // Account 1 of LIST is not active and its login expired before NOW.
   const renewed = LIST.replace('"loginExpiresAt": "2026-11-30T09:00:00Z"', '"loginExpiresAt": "2027-01-15T09:00:00Z"')

@@ -131,20 +131,21 @@ function alertText(account: Account, window: NamedWindow, pct: number, { thresho
 /** Once per window crossing; the usage of a window only falls at its reset, so once per account and reset. */
 async function alertWindow(orca: OrcaWorkerApi, account: Account, window: NamedWindow, thresholds: AlertThresholds): Promise<void> {
   const pct = window.usage.pct
+  if (pct === null) return
   // A model group cswap does not move on cannot be a failed move.
-  if (pct === null || !isWatched(window, thresholds.lines)) return
+  const watched = isWatched(window, thresholds.lines)
   const session = window.kind === 'session'
   const threshold = session ? thresholds.fiveHour : thresholds.weekly
   const key = `alert:${account.email}:${account.organizationUuid}:${window.id}`
   const wasAbove = (await orca.storage.get(key)) === true
   const { above, notify } = nextAlert(wasAbove, pct, threshold)
-  // An inactive account only clears its marker, so it alerts again once active and past its point.
-  if (!account.active && above) return
-  if (notify) {
+  // An inactive account or an unwatched window only clears its marker, so it alerts once active and watched again above its point.
+  const alerting = watched && account.active
+  if (notify && alerting) {
     await orca.host.call('notifications.show', alertText(account, window, pct, { threshold, autoSwitch: !session || thresholds.autoSwitch }))
   }
   // Written after the notification, so a failed one is tried again on the next poll.
-  if (above !== wasAbove) await orca.storage.set(key, above)
+  if (above !== wasAbove && (alerting || !above)) await orca.storage.set(key, above)
 }
 
 /** `inactive`: the listed accounts that are not active, each with its own alert points. */
