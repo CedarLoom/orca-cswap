@@ -222,6 +222,23 @@ void test('does not alert a model group cswap does not move on', async () => {
   assert.deepEqual(alerts, [])
 })
 
+void test('alerts again for an account whose usage fell below its point while it was not active', async () => {
+  const output = { status: statusManaged(85), list: NO_ACCOUNTS, config: CONFIG }
+  const { host, mounted, poll } = await start(output)
+  // lab is active; work, account 2 of LIST, is not, at 42% of 5 hours.
+  output.status = statusManaged(20).replace('work@example.com', 'lab@example.com')
+  output.list = LIST.replace('"active": true', '"active": false')
+  await poll()
+  output.status = statusManaged(85)
+  output.list = LIST
+  await poll()
+  assert.deepEqual(
+    notified(host).filter((title) => title.startsWith('Claude usage')),
+    ['Claude usage at 85%: Session, 5 hours', 'Claude usage at 85%: Session, 5 hours']
+  )
+  await mounted.deactivate()
+})
+
 void test('warns in the status bar and notifies once when an account that is not active needs a new sign-in', async () => {
   // Account 1 of LIST is not active and its login expired before NOW.
   const renewed = LIST.replace('"loginExpiresAt": "2026-11-30T09:00:00Z"', '"loginExpiresAt": "2027-01-15T09:00:00Z"')
