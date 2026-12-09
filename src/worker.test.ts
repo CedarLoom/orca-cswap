@@ -441,7 +441,7 @@ void test('signs in again with cswap login N, types the code into it while it ru
   output.list = LIST.replace('2026-11-30T09:00:00Z', '2027-02-01T09:00:00Z')
   signIn.end()
   await settle()
-  assert.deepEqual(mounted.posts, [{ event: 'cswap.loginEnded', payload: { ok: true } }])
+  assert.deepEqual(mounted.posts, [{ event: 'cswap.loginEnded', payload: { ok: true, email: 'personal@example.com', organizationUuid: '' } }])
   assert.deepEqual(await mounted.request('cswap.loginCode', { code: 'abc#123' }), { ok: false, error: 'No sign-in is running' })
   await mounted.deactivate()
 })
@@ -458,7 +458,7 @@ void test('refuses a sign-in for an account that does not need one or is not at 
   await mounted.deactivate()
 })
 
-void test('posts the failure of a sign-in that ended while cswap still lists the account as needing one, and stops a running one on deactivate', async () => {
+void test('posts the failure of a sign-in that ended while cswap still lists the account as needing one, and stops a running one on deactivate without posting its end', async () => {
   const { mounted, signIn } = await start({ status: statusManaged(42), list: LIST, config: CONFIG })
   await mounted.request('cswap.login', PERSONAL)
   signIn.end()
@@ -469,4 +469,10 @@ void test('posts the failure of a sign-in that ended while cswap still lists the
   await mounted.deactivate()
   await settle()
   assert.deepEqual([signIn.started, signIn.stopped], [[1, 1], [1]])
+  signIn.end()
+  await settle()
+  assert.deepEqual(
+    mounted.posts.map((post) => post.event),
+    ['cswap.loginEnded']
+  )
 })

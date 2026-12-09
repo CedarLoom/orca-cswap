@@ -86,10 +86,10 @@ void test('runs exactly cswap login N, without --browser or a shell, and refuses
   assert.deepEqual(fake.calls, [{ file: 'cswap', args: ['login', '7'], shell: false }])
 })
 
-void test('answers the first Claude sign-in link of a complete line, without the terminal escapes around it', async () => {
+void test('answers the first Claude sign-in link of a complete line and at most 2048 characters, without the terminal escapes around it', async () => {
   const fake = fakeLogin()
   const login = startCswapLogin(fake.spawn, 1)
-  fake.print('stderr', 'A new version is out: https://example.com/claude?x=1\n')
+  fake.print('stderr', `A new version is out: https://example.com/claude?x=1\nhttps://claude.ai/oauth/authorize?state=${'s'.repeat(2048)}\n`)
   fake.print('stdout', 'Open the link below.\n\u001b]8;;https://claude.com/cai/oauth/authorize?code=true&state=s1\u0007https://claude.com/cai/oauth/auth')
   fake.print('stdout', 'orize?code=true&state=s1\u001b]8;;\u0007\nPaste code here if prompted > ')
   assert.equal(await login.link, 'https://claude.com/cai/oauth/authorize?code=true&state=s1')

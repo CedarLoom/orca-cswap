@@ -3,7 +3,7 @@ import { assert, mockHost, mount, test } from 'orca/testing'
 import { LIST, NOW } from './cswap-fixtures'
 import { parseList } from './cswap-json'
 import * as panel from './panel'
-import type { AccountRef, AccountsAnswer, SetOnInput } from './protocol'
+import type { AccountRef, AccountsAnswer, LoginAnswer, SetOnInput } from './protocol'
 
 const ACCOUNTS: AccountsAnswer = {
   ok: true,
@@ -105,10 +105,59 @@ void test('signs in again from the card that needs it: shows the link cswap logi
   assert.deepEqual(codes, ['abc#123'])
 
   answer = { ...ACCOUNTS, accounts: parseList(LIST.replace('2026-11-30T09:00:00Z', '2027-02-01T09:00:00Z'), NOW) }
-  await view.post('cswap.loginEnded', { ok: true })
+  await view.post('cswap.loginEnded', { ok: true, email: 'personal@example.com', organizationUuid: '' })
   assert.deepEqual(view.findAll({ type: 'Button', text: 'Sign in again' }), [])
   assert.deepEqual(view.findAll({ type: 'Link' }), [])
   assert.deepEqual(view.errors, [])
   assert.deepEqual(view.refusals, [])
+  await view.unmount()
+})
+
+/** Lets the panel send the request an act started. `press` and `post` settle only once no request is held, so tests holding one start them without waiting. */
+async function tick(): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, 0))
+}
+
+void test('keeps the newest account list when an older load answers last', async () => {
+  const renewed: AccountsAnswer = { ...ACCOUNTS, accounts: parseList(LIST.replace('2026-11-30T09:00:00Z', '2027-02-01T09:00:00Z'), NOW) }
+  const held: ((answer: AccountsAnswer) => void)[] = []
+  const answers: (AccountsAnswer | Promise<AccountsAnswer>)[] = [ACCOUNTS, new Promise((resolve) => held.push(resolve)), renewed]
+  const host = mockHost({ requests: { 'cswap.accounts': () => answers.shift() ?? renewed } })
+  const view = await mount(panel, { host })
+  const first = view.press({ label: 'Refresh usage' })
+  await tick()
+  const second = view.press({ label: 'Refresh usage' })
+  await tick()
+  // The first refresh read account 1 before its sign-in was renewed, and answers after the second.
+  held[0]?.(ACCOUNTS)
+  await Promise.all([first, second])
+  assert.deepEqual(view.findAll({ type: 'Button', text: 'Sign in again' }), [])
+  await view.unmount()
+})
+
+void test('shows no link from a sign-in answer that arrives after the sign-in ended', async () => {
+  const held: ((answer: LoginAnswer) => void)[] = []
+  const host = mockHost({ requests: { 'cswap.accounts': () => ACCOUNTS, 'cswap.login': () => new Promise<LoginAnswer>((resolve) => held.push(resolve)) } })
+  const view = await mount(panel, { host })
+  const pressing = view.press({ type: 'Button', text: 'Sign in again' })
+  await tick()
+  const posting = view.post('cswap.loginEnded', { ok: false, error: 'cswap login 1 exited with 1', email: 'personal@example.com', organizationUuid: '' })
+  await tick()
+  held[0]?.({ ok: true, link: 'https://claude.com/cai/oauth/authorize?code=true&state=s1' })
+  await Promise.all([pressing, posting])
+  assert.deepEqual(view.findAll({ type: 'Link' }), [])
+  assert.ok(view.find({ text: 'cswap login 1 exited with 1' }))
+  assert.equal(view.find({ type: 'Button', text: 'Sign in again' })?.props['disabled'], false)
+  await view.unmount()
+})
+
+void test('keeps the refusal on the card that asked when the sign-in of another account ends', async () => {
+  const host = mockHost({ requests: { 'cswap.accounts': () => ACCOUNTS, 'cswap.login': () => ({ ok: false, error: 'Another sign-in is running: finish it first' }) } })
+  const view = await mount(panel, { host })
+  await view.press({ type: 'Button', text: 'Sign in again' })
+  // A sign-in this panel did not start, as after a reopen, ends for another account.
+  await view.post('cswap.loginEnded', { ok: false, error: 'The sign-in was stopped before it finished', email: 'lab@example.com', organizationUuid: '' })
+  assert.ok(view.find({ text: 'Another sign-in is running: finish it first' }))
+  assert.equal(view.find({ text: 'The sign-in was stopped before it finished' }), null)
   await view.unmount()
 })

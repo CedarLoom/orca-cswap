@@ -78,7 +78,7 @@ export type CswapLogin = {
   link: Promise<string>
   /** Resolves when it exits 0 without being stopped, else rejects with its error. */
   ended: Promise<void>
-  /** Types the code the sign-in page shows. Input stays open, so a mistyped code can be typed again. */
+  /** Types the code the sign-in page shows. Claude Code reads one code: a wrong one ends the sign-in. */
   send(code: string): void
   stop(): void
 }
@@ -89,13 +89,15 @@ const MAX_SLOT = 999_999
 // Claude Code may wrap the link in terminal escapes: control characters end it.
 const URL_PATTERN = /https:\/\/[^\s\p{Cc}]+/gu
 const SIGN_IN_HOSTS = new Set(['claude.com', 'claude.ai', 'platform.claude.com'])
+// Orca's Link refuses a longer href, and with it the whole panel.
+const MAX_LINK = 2048
 
-/** The first https link to a Claude sign-in host on a complete line of `output`; null while there is none. */
+/** The first https link of at most MAX_LINK characters to a Claude sign-in host on a complete line of `output`; null while there is none. */
 function signInLink(output: string): string | null {
   const lines = output.slice(0, output.lastIndexOf('\n') + 1)
   for (const [match] of lines.matchAll(URL_PATTERN)) {
     const url = URL.canParse(match) ? new URL(match) : null
-    if (url?.protocol === 'https:' && SIGN_IN_HOSTS.has(url.hostname)) return url.href
+    if (url?.protocol === 'https:' && SIGN_IN_HOSTS.has(url.hostname) && url.href.length <= MAX_LINK) return url.href
   }
   return null
 }

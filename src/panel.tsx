@@ -47,14 +47,19 @@ import {
 
 /** The worker's last answer; null while it loads. */
 const answer = atom<AccountsAnswer | null>(null)
+/** Counts the loads, so an older one that answers late does not replace a newer answer. */
+let loads = 0
 
 async function load(): Promise<void> {
+  const id = ++loads
   set(answer, null)
+  let next: AccountsAnswer
   try {
-    set(answer, await plugin.request('cswap.accounts'))
+    next = await plugin.request('cswap.accounts')
   } catch (error) {
-    set(answer, { ok: false, error: error instanceof Error ? error.message : String(error) })
+    next = { ok: false, error: error instanceof Error ? error.message : String(error) }
   }
+  if (id === loads) set(answer, next)
 }
 
 /** True while a toggle runs: every switch waits for it. */
@@ -62,7 +67,7 @@ const toggling = atom(false)
 /** The last toggle's refusal or error, by account e-mail and organization, so the reload after it keeps it. */
 const toggleError = atom<{ key: string; text: string } | null>(null)
 
-function keyOf(account: Account): string {
+function keyOf(account: Pick<Account, 'email' | 'organizationUuid'>): string {
   return `${account.email}:${account.organizationUuid}`
 }
 
@@ -96,20 +101,26 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
+/** Applies `next` only while the sign-in still is `sent`: an answer after its end or a newer start is stale. */
+function settleSignIn(sent: SignIn, next: SignIn): void {
+  update(signIn, (current) => (current === sent ? next : current))
+}
+
 async function signInAgain(account: Account): Promise<void> {
   const key = keyOf(account)
   const { number, email, organizationUuid } = account
-  set(signIn, { key, running: true, link: null, error: null })
+  const sent: SignIn = { key, running: true, link: null, error: null }
+  set(signIn, sent)
   try {
     // A cswap list and Claude Code's start come before the link.
     const result = await plugin.request('cswap.login', { number, email, organizationUuid }, { timeoutMs: 120_000 })
-    set(signIn, result.ok ? { key, running: true, link: result.link, error: null } : { key, running: false, link: null, error: result.error })
+    settleSignIn(sent, result.ok ? { key, running: true, link: result.link, error: null } : { key, running: false, link: null, error: result.error })
   } catch (error) {
-    set(signIn, { key, running: false, link: null, error: errorText(error) })
+    settleSignIn(sent, { key, running: false, link: null, error: errorText(error) })
   }
 }
 
-async function sendCode(code: string): Promise<void> {
+async function sendCode(sent: SignIn, code: string): Promise<void> {
   let error: string | null = null
   try {
     const result = await plugin.request('cswap.loginCode', { code: code.trim() })
@@ -117,14 +128,18 @@ async function sendCode(code: string): Promise<void> {
   } catch (failure) {
     error = errorText(failure)
   }
-  update(signIn, (current) => (current === null ? null : { ...current, error }))
+  settleSignIn(sent, { ...sent, error })
 }
 
 export function setup(ctx: PanelContext): void {
   // The worker keeps `cswap login` running until the sign-in ends, then tells the panel.
   ctx.subscriptions.push(
-    plugin.on('cswap.loginEnded', (outcome) => {
-      update(signIn, (current) => (outcome.ok || current === null ? null : { ...current, running: false, link: null, error: outcome.error }))
+    plugin.on('cswap.loginEnded', (ended) => {
+      // Only the card of the account that ended: another card may show its own refusal.
+      update(signIn, (current) => {
+        if (current?.key !== keyOf(ended)) return current
+        return ended.ok ? null : { ...current, running: false, link: null, error: ended.error }
+      })
       void load()
     })
   )
@@ -177,14 +192,14 @@ function AccountHeader({ account }: { account: Account }) {
 }
 
 /** The link `cswap login` printed and the field for the code its page shows. */
-function SignInSteps({ account, link }: { account: Account; link: string }) {
+function SignInSteps({ account, mine, link }: { account: Account; mine: SignIn; link: string }) {
   return (
     <Stack gap="xs">
       <Text size="sm">
         {`Open this link in a browser window where ${account.name} can sign in, a private window if another account is signed in there, then enter the code the page shows.`}
       </Text>
       <Link href={link}>{link}</Link>
-      <Input label="Code from the sign-in page" onSubmit={(code) => void sendCode(code)} />
+      <Input label="Code from the sign-in page" onSubmit={(code) => void sendCode(mine, code)} />
     </Stack>
   )
 }
@@ -208,7 +223,7 @@ function SignInProgress({ account, mine }: { account: Account; mine: SignIn }) {
   return (
     <>
       {mine.running && mine.link === null ? <Spinner label="Starting cswap login" /> : null}
-      {mine.link === null ? null : <SignInSteps account={account} link={mine.link} />}
+      {mine.link === null ? null : <SignInSteps account={account} mine={mine} link={mine.link} />}
       {mine.error === null ? null : (
         <Text tone="danger" size="sm">
           {mine.error}

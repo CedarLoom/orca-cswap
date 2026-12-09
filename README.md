@@ -53,7 +53,7 @@ When the saved sign-in of an account in cswap has expired, the plugin:
 - sends one desktop notification, and another only if the sign-in expires again later;
 - shows a **Sign in again** button in that account's card, and the command to run in a terminal instead.
 
-**Sign in again** runs `cswap login N`, which opens no browser: the card shows the sign-in link it prints. Open the link in a browser window where that account can sign in. A window already signed in to claude.ai signs in that account without asking, so use a private window for another one. Enter the code the page shows in the card's field. cswap refuses a sign-in as another account and changes nothing. Once cswap reports the account as fine, the card shows it as fine. A sign-in not finished within 15 minutes stops.
+**Sign in again** runs `cswap login N`, which opens no browser: the card shows the sign-in link it prints. Open the link in a browser window where that account can sign in. A window already signed in to claude.ai signs in that account without asking, so use a private window for another one. If the page shows a code, enter it in the card's field; a wrong code ends the sign-in, and **Sign in again** starts a new one. cswap refuses a sign-in as another account and changes nothing. Once cswap reports the account as fine, the card shows it as fine. A sign-in not finished within 15 minutes stops.
 
 `cswap login N` in a terminal does the same. An account that is off still shows the button in its card. The status bar and the notification skip it while it is not the active one.
 

@@ -255,16 +255,19 @@ async function listedAccount({ run, now }: WorkerDeps, ref: AccountRef): Promise
 }
 
 /** Starts `cswap login N` for an account that needs it: on a healthy one, cswap would replace a working login. */
-async function startLogin(deps: WorkerDeps, ref: AccountRef): Promise<CswapLogin> {
+async function startLogin(deps: WorkerDeps, ref: AccountRef, stopped: () => boolean): Promise<CswapLogin> {
   const account = await listedAccount(deps, ref)
   if (!account.loginExpired) throw new Error(`${account.name} does not need a new sign-in`)
+  // A deactivate during the list: start nothing.
+  if (stopped()) throw new Error('The plugin is stopping')
   return deps.login(account.number)
 }
 
-/** The login ended well only when cswap no longer reports the account as needing a new sign-in. */
-async function finishLogin(deps: WorkerDeps, ref: AccountRef, login: CswapLogin): Promise<Outcome> {
+/** The login ended well only when cswap no longer reports the account as needing a new sign-in; null once `stopped` after its end. */
+async function finishLogin(deps: WorkerDeps, ref: AccountRef, login: CswapLogin, stopped: () => boolean): Promise<Outcome | null> {
   try {
     await login.ended
+    if (stopped()) return null
     const account = await listedAccount(deps, ref)
     if (account.loginExpired) throw new Error(`cswap still reports that ${account.name} needs a new sign-in`)
     return { ok: true }
@@ -299,26 +302,32 @@ async function setOn({ run, now }: WorkerDeps, input: SetOnInput): Promise<void>
 
 type SignIn = { key: string; started: Promise<CswapLogin> }
 
-/** Answers the panel's sign-in requests, one `cswap login` at a time as cswap allows; returns what stops the running one. */
+/**
+ * Answers the panel's sign-in requests, one `cswap login` at a time as cswap allows; returns what stops the
+ * running one on deactivate, after which a sign-in's end runs no cswap, posts nothing and starts no poll.
+ */
 function handleSignIn(orca: OrcaWorkerApi, deps: WorkerDeps, poll: () => Promise<void>): () => void {
   let current: SignIn | null = null
+  let stopped = false
   const begin = (ref: AccountRef): SignIn => {
-    const signIn = { key: accountKey(ref), started: startLogin(deps, ref) }
+    const signIn = { key: accountKey(ref), started: startLogin(deps, ref, () => stopped) }
     current = signIn
     const end = (): void => {
       if (current === signIn) current = null
     }
     // A failed start reaches the panel as the answer to its request.
     void signIn.started.then(async (login) => {
-      const outcome = await finishLogin(deps, ref, login)
+      const outcome = await finishLogin(deps, ref, login, () => stopped)
       end()
-      orca.panels.post('cswap.loginEnded', outcome)
+      if (outcome === null || stopped) return
+      orca.panels.post('cswap.loginEnded', { ...outcome, email: ref.email, organizationUuid: ref.organizationUuid })
       void poll()
     }, end)
     return signIn
   }
   orca.panels.handle('cswap.login', async (input: unknown): Promise<LoginAnswer> => {
     if (!isAccountRef(input)) return { ok: false, error: 'Not an account to sign in' }
+    if (stopped) return { ok: false, error: 'The plugin is stopping' }
     const signIn = current ?? begin(input)
     if (signIn.key !== accountKey(input)) return { ok: false, error: 'Another sign-in is running: finish it first' }
     try {
@@ -337,7 +346,10 @@ function handleSignIn(orca: OrcaWorkerApi, deps: WorkerDeps, poll: () => Promise
       return { ok: false, error: message(error) }
     }
   })
-  return () => void current?.started.then((login) => login.stop(), () => {})
+  return () => {
+    stopped = true
+    void current?.started.then((login) => login.stop(), () => {})
+  }
 }
 
 export function createWorker(deps: WorkerDeps) {

@@ -36,7 +36,7 @@ declare module 'orca' {
     'cswap.loginCode': { input: LoginCodeInput; output: Outcome }
   }
   interface PluginPanelEvents {
-    /** The running `cswap login` ended: ok once `cswap list` no longer reports the account as needing a new sign-in. */
-    'cswap.loginEnded': Outcome
+    /** The running `cswap login` of the account ended: ok once `cswap list` no longer reports it as needing a new sign-in. */
+    'cswap.loginEnded': Outcome & Pick<AccountRef, 'email' | 'organizationUuid'>
   }
 }
