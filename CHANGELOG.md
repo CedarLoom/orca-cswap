@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.3.0](https://github.com/CedarLoom/orca-cswap/compare/v0.2.1...v0.3.0) (2026-12-09)
+
+
+### Features
+
+* switch an account on or off from its card ([#41](https://github.com/CedarLoom/orca-cswap/issues/41)) ([ace539b](https://github.com/CedarLoom/orca-cswap/commit/ace539b5bb411a8e3b1f1c6a342b06ebe31eeef0))
+
+
+### Bug Fixes
+
+* clear a stale alert marker on an unwatched model window ([#52](https://github.com/CedarLoom/orca-cswap/issues/52)) ([7601ec4](https://github.com/CedarLoom/orca-cswap/commit/7601ec4fa4f5cfb89eb9db334240ef9d72c42eb0))
+* clear the alert marker of an inactive account ([#53](https://github.com/CedarLoom/orca-cswap/issues/53)) ([602d75c](https://github.com/CedarLoom/orca-cswap/commit/602d75cd0752c318d23f7b1ab683a55358bc4257))
+* keep the gauge percentage whole in a narrow sidebar ([#40](https://github.com/CedarLoom/orca-cswap/issues/40)) ([7d87ac4](https://github.com/CedarLoom/orca-cswap/commit/7d87ac4eea15eb66ae995d8719cadad023843aa9))
+
 ## [0.2.1](https://github.com/CedarLoom/orca-cswap/compare/v0.2.0...v0.2.1) (2026-12-05)
 
 
