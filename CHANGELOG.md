@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/CedarLoom/orca-cswap/compare/v0.3.0...v0.4.0) (2026-12-11)
+
+
+### Features
+
+* sign in again to an account from its card ([#59](https://github.com/CedarLoom/orca-cswap/issues/59)) ([feae593](https://github.com/CedarLoom/orca-cswap/commit/feae5930986a911e85aca970ebf79126828f6d1c))
+
 ## [0.3.0](https://github.com/CedarLoom/orca-cswap/compare/v0.2.1...v0.3.0) (2026-12-09)
 
 
