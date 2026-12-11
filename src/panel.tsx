@@ -120,7 +120,11 @@ async function signInAgain(account: Account): Promise<void> {
   }
 }
 
-async function sendCode(sent: SignIn, code: string): Promise<void> {
+/** Counts the codes sent, so only the answer to the last one shows. */
+let codes = 0
+
+async function sendCode(link: string, code: string): Promise<void> {
+  const id = ++codes
   let error: string | null = null
   try {
     const result = await plugin.request('cswap.loginCode', { code: code.trim() })
@@ -128,7 +132,8 @@ async function sendCode(sent: SignIn, code: string): Promise<void> {
   } catch (failure) {
     error = errorText(failure)
   }
-  settleSignIn(sent, { ...sent, error })
+  // The link names the attempt: an ended one has none, a newer one another.
+  update(signIn, (current) => (id === codes && current?.link === link ? { ...current, error } : current))
 }
 
 export function setup(ctx: PanelContext): void {
@@ -192,14 +197,14 @@ function AccountHeader({ account }: { account: Account }) {
 }
 
 /** The link `cswap login` printed and the field for the code its page shows. */
-function SignInSteps({ account, mine, link }: { account: Account; mine: SignIn; link: string }) {
+function SignInSteps({ account, link }: { account: Account; link: string }) {
   return (
     <Stack gap="xs">
       <Text size="sm">
         {`Open this link in a browser window where ${account.name} can sign in, a private window if another account is signed in there, then enter the code the page shows.`}
       </Text>
       <Link href={link}>{link}</Link>
-      <Input label="Code from the sign-in page" onSubmit={(code) => void sendCode(mine, code)} />
+      <Input label="Code from the sign-in page" onSubmit={(code) => void sendCode(link, code)} />
     </Stack>
   )
 }
@@ -223,7 +228,7 @@ function SignInProgress({ account, mine }: { account: Account; mine: SignIn }) {
   return (
     <>
       {mine.running && mine.link === null ? <Spinner label="Starting cswap login" /> : null}
-      {mine.link === null ? null : <SignInSteps account={account} mine={mine} link={mine.link} />}
+      {mine.link === null ? null : <SignInSteps account={account} link={mine.link} />}
       {mine.error === null ? null : (
         <Text tone="danger" size="sm">
           {mine.error}
