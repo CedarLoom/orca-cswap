@@ -10,16 +10,33 @@ export type AccountsAnswer =
   | { ok: true; accounts: Account[]; threshold: number; config: AutoSwitchConfig | null; fetchedAt: number }
   | { ok: false; error: string }
 
-/** An account to switch on or off: `number` is its slot, which `cswap move` can change, so the e-mail and organization name it. */
-export type SetOnInput = { number: number; email: string; organizationUuid: string; on: boolean }
+/** An account by its slot: `number` is the slot, which `cswap move` can change, so the e-mail and organization name it. */
+export type AccountRef = { number: number; email: string; organizationUuid: string }
 
-export type SetOnAnswer = { ok: true } | { ok: false; error: string }
+/** An account to switch on or off. */
+export type SetOnInput = AccountRef & { on: boolean }
+
+export type Outcome = { ok: true } | { ok: false; error: string }
+
+/** `link`: the sign-in page `cswap login` printed, to open in a browser where the account can sign in. */
+export type LoginAnswer = { ok: true; link: string } | { ok: false; error: string }
+
+/** The code the sign-in page shows, for the running `cswap login`. */
+export type LoginCodeInput = { code: string }
 
 declare module 'orca' {
   interface PluginRequests {
     /** The accounts `cswap list --json` reports, or why it could not list them. */
     'cswap.accounts': { output: AccountsAnswer }
     /** Switches an account on (`cswap enable`) or off (`cswap disable`, after a switch away when it is active). */
-    'cswap.setOn': { input: SetOnInput; output: SetOnAnswer }
+    'cswap.setOn': { input: SetOnInput; output: Outcome }
+    /** Starts `cswap login N` for an account that needs a new sign-in, or answers the one already running for it. */
+    'cswap.login': { input: AccountRef; output: LoginAnswer }
+    /** Types the code into the running `cswap login`. */
+    'cswap.loginCode': { input: LoginCodeInput; output: Outcome }
+  }
+  interface PluginPanelEvents {
+    /** The running `cswap login` of the account ended: ok once `cswap list` no longer reports it as needing a new sign-in. */
+    'cswap.loginEnded': Outcome & Pick<AccountRef, 'email' | 'organizationUuid'>
   }
 }
