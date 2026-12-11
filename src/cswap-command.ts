@@ -85,6 +85,8 @@ export type CswapLogin = {
 
 /** A sign-in page shows its code for about ten minutes. */
 const LOGIN_TIMEOUT_MS = 15 * 60_000
+/** Within the panel's 120 s request, after a `cswap list` of up to 30 s. */
+const LINK_TIMEOUT_MS = 60_000
 const MAX_SLOT = 999_999
 // Claude Code may wrap the link in terminal escapes: control characters end it.
 const URL_PATTERN = /https:\/\/[^\s\p{Cc}]+/gu
@@ -92,12 +94,12 @@ const SIGN_IN_HOSTS = new Set(['claude.com', 'claude.ai', 'platform.claude.com']
 // Orca's Link refuses a longer href, and with it the whole panel.
 const MAX_LINK = 2048
 
-/** The first https link of at most MAX_LINK characters to a Claude sign-in host on a complete line of `output`; null while there is none. */
+/** The first https link of at most MAX_LINK characters to a Claude sign-in page on a complete line of `output`; null while there is none. */
 function signInLink(output: string): string | null {
   const lines = output.slice(0, output.lastIndexOf('\n') + 1)
   for (const [match] of lines.matchAll(URL_PATTERN)) {
     const url = URL.canParse(match) ? new URL(match) : null
-    if (url?.protocol === 'https:' && SIGN_IN_HOSTS.has(url.hostname) && url.href.length <= MAX_LINK) return url.href
+    if (url?.protocol === 'https:' && SIGN_IN_HOSTS.has(url.hostname) && url.pathname.endsWith('/oauth/authorize') && url.href.length <= MAX_LINK) return url.href
   }
   return null
 }
@@ -115,34 +117,45 @@ function lastError(stderr: string): string | null {
 export function startCswapLogin(spawn: Spawn, number: number): CswapLogin {
   if (!Number.isInteger(number) || number < 1 || number > MAX_SLOT) throw new Error(`cswap login ${number} is not an allowed command`)
   const child = spawn(EXECUTABLE, ['login', String(number)], { shell: false, stdio: 'pipe', windowsHide: true })
-  let stopped = false
-  // SIGINT, not the default SIGTERM: cswap then stops Claude Code's sign-in and removes what it stored.
-  const stop = (): void => {
-    stopped = true
+  let stopped: Error | null = null
+  let rejectLink: ((error: Error) => void) | undefined
+  // SIGINT, not the default SIGTERM: cswap then stops Claude Code's sign-in and removes what it stored. Once only: a second SIGINT would interrupt that cleanup.
+  const stop = (reason = 'The sign-in was stopped before it finished'): void => {
+    if (stopped !== null) return
+    stopped = new Error(reason)
+    rejectLink?.(stopped)
     child.kill('SIGINT')
   }
   const timer = setTimeout(stop, LOGIN_TIMEOUT_MS)
+  const linkTimer = setTimeout(() => stop(`cswap login ${number} printed no sign-in link within ${LINK_TIMEOUT_MS / 1000} seconds`), LINK_TIMEOUT_MS)
+  const clearTimers = (): void => {
+    clearTimeout(timer)
+    clearTimeout(linkTimer)
+  }
   const output = { stdout: '', stderr: '' }
   const ended = new Promise<void>((resolve, reject) => {
     child.on('error', (error) => {
-      clearTimeout(timer)
+      clearTimers()
       reject(error.code === 'ENOENT' ? new Error('cswap was not found on PATH') : error)
     })
     child.on('close', (code) => {
-      clearTimeout(timer)
+      clearTimers()
       // A stopped sign-in exits 0 too, having stored nothing.
-      if (stopped) reject(new Error('The sign-in was stopped before it finished'))
+      if (stopped !== null) reject(stopped)
       else if (code === 0) resolve()
       else reject(new Error(lastError(output.stderr) ?? `cswap login ${number} exited with ${String(code)}`))
     })
   })
   const link = new Promise<string>((resolve, reject) => {
+    rejectLink = reject
     for (const stream of ['stdout', 'stderr'] as const) {
       child[stream].setEncoding('utf8')
       child[stream].on('data', (chunk) => {
         output[stream] = (output[stream] + chunk).slice(-MAX_OUTPUT_BYTES)
         const found = signInLink(output[stream])
-        if (found !== null) resolve(found)
+        if (found === null) return
+        clearTimeout(linkTimer)
+        resolve(found)
       })
     }
     ended.then(() => reject(new Error(`cswap login ${number} ended without printing a sign-in link`)), reject)
@@ -151,5 +164,5 @@ export function startCswapLogin(spawn: Spawn, number: number): CswapLogin {
   link.catch(() => {})
   // A code typed as the process exits fails to write; the end reports why.
   child.stdin.on('error', () => {})
-  return { link, ended, send: (code) => void child.stdin.write(`${code}\n`), stop }
+  return { link, ended, send: (code) => void child.stdin.write(`${code}\n`), stop: () => stop() }
 }

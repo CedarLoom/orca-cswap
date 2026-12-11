@@ -89,7 +89,7 @@ void test('runs exactly cswap login N, without --browser or a shell, and refuses
 void test('answers the first Claude sign-in link of a complete line and at most 2048 characters, without the terminal escapes around it', async () => {
   const fake = fakeLogin()
   const login = startCswapLogin(fake.spawn, 1)
-  fake.print('stderr', `A new version is out: https://example.com/claude?x=1\nhttps://claude.ai/oauth/authorize?state=${'s'.repeat(2048)}\n`)
+  fake.print('stderr', `A new version is out: https://example.com/claude?x=1 and https://claude.ai/download\nhttps://claude.ai/oauth/authorize?state=${'s'.repeat(2048)}\n`)
   fake.print('stdout', 'Open the link below.\n\u001b]8;;https://claude.com/cai/oauth/authorize?code=true&state=s1\u0007https://claude.com/cai/oauth/auth')
   fake.print('stdout', 'orize?code=true&state=s1\u001b]8;;\u0007\nPaste code here if prompted > ')
   assert.equal(await login.link, 'https://claude.com/cai/oauth/authorize?code=true&state=s1')
@@ -107,9 +107,10 @@ void test('types the code with a newline, and ends with cswap error line on a no
   await assert.rejects(login.link, /Error: You signed in as other@example\.com, but Account 1/)
 })
 
-void test('stops with an interrupt, which lets cswap clean up, and reports the stopped sign-in as not finished though cswap exits 0', async () => {
+void test('stops with one interrupt, which lets cswap clean up, and reports the stopped sign-in as not finished though cswap exits 0', async () => {
   const fake = fakeLogin()
   const login = startCswapLogin(fake.spawn, 1)
+  login.stop()
   login.stop()
   assert.deepEqual(fake.signals, ['SIGINT'])
   fake.exit(0)

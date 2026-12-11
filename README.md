@@ -2,7 +2,7 @@
 
 This plugin for [Orca](https://github.com/stablyai/orca), an app for running coding agents, shows which Claude account you are using and how close it is to its usage limits. It is for people who switch between several Claude accounts with [claude-swap](https://github.com/realiti4/claude-swap), the `cswap` command.
 
-It reads, except for one switch per account that turns the account on or off in cswap; turning off the active account first switches Claude Code to the next account that is on. It changes no other cswap setting. Its readings use none of your Claude usage, unless you turned on cswap's usage probe (see [What the plugin runs](#what-the-plugin-runs)).
+It reads, except for one switch per account that turns the account on or off in cswap, and a button that signs an account in again when its sign-in has expired; turning off the active account first switches Claude Code to the next account that is on. It changes no other cswap setting. Its readings use none of your Claude usage, unless you turned on cswap's usage probe (see [What the plugin runs](#what-the-plugin-runs)).
 
 ![The orca-cswap panel in Orca: three Claude accounts with their plans (Max 5x, Team) and a usage gauge for the 5-hour, weekly and Fable windows, one account highlighted amber near its weekly limit and the active one marked](docs/images/cswap-panel-wide.png)
 
@@ -53,7 +53,7 @@ When the saved sign-in of an account in cswap has expired, the plugin:
 - sends one desktop notification, and another only if the sign-in expires again later;
 - shows a **Sign in again** button in that account's card, and the command to run in a terminal instead.
 
-**Sign in again** runs `cswap login N`, which opens no browser: the card shows the sign-in link it prints. Open the link in a browser window where that account can sign in. A window already signed in to claude.ai signs in that account without asking, so use a private window for another one. If the page shows a code, enter it in the card's field; a wrong code ends the sign-in, and **Sign in again** starts a new one. cswap refuses a sign-in as another account and changes nothing. Once cswap reports the account as fine, the card shows it as fine. A sign-in not finished within 15 minutes stops.
+**Sign in again** runs `cswap login N`, which opens no browser: the card shows the sign-in link it prints. Open the link in a browser window where that account can sign in. A window already signed in to claude.ai signs in that account without asking, so use a private window for another one. If the page shows a code, enter it in the card's field; a wrong code ends the sign-in, and **Sign in again** starts a new one. cswap refuses a sign-in as another account and changes nothing. Once cswap reports the account as fine, the card shows it as fine. A sign-in stops when cswap prints no link within a minute, or when it is not finished within 15 minutes.
 
 `cswap login N` in a terminal does the same. An account that is off still shows the button in its card. The status bar and the notification skip it while it is not the active one.
 
@@ -65,7 +65,7 @@ The switch is cswap's own flag: turning an account off runs `cswap disable N`, t
 
 ## What the plugin runs
 
-Only `cswap status --json`, `cswap list --json` and `cswap config list --json`, without a shell. When you use an account's switch, also `cswap enable N` or `cswap disable N`, and before turning off the active account `cswap switch --json`. If `cswap status` or `cswap list` changes its output format (anything other than its `schemaVersion` 1), the plugin shows an error instead of old numbers. If only `cswap config list` does, the plugin still shows usage, with the switch lines it read last or, before any, the defaults above.
+Only `cswap status --json`, `cswap list --json` and `cswap config list --json`, without a shell. When you use an account's switch, also `cswap enable N` or `cswap disable N`, and before turning off the active account `cswap switch --json`. When you press **Sign in again**, also `cswap login N`, which runs until the sign-in ends. If `cswap status` or `cswap list` changes its output format (anything other than its `schemaVersion` 1), the plugin shows an error instead of old numbers. If only `cswap config list` does, the plugin still shows usage, with the switch lines it read last or, before any, the defaults above.
 
 When cswap's stored usage reading is out of date, `cswap status` and `cswap list` may ask Anthropic's usage API for a fresh one. They can also keep the stored one, for example while cswap waits to retry a failed request. The request to the usage API runs no model. There is one exception: if you turned on cswap's setting `usage.headerProbe`, cswap reads a setup-token account's usage from a 1-token model request instead. With `usage.fableProbe` also on, it sends a second one to Fable. These requests count against that account's usage.
 

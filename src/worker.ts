@@ -27,8 +27,11 @@ export type WorkerDeps = {
   now: () => number
 }
 
+/** Orca refuses a post over 256 KiB, and cswap may print a stderr line of up to 1 MiB. */
+const MAX_ERROR = 500
+
 function message(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
+  return clip(error instanceof Error ? error.message : String(error), MAX_ERROR)
 }
 
 /** The usageThreshold setting; null while it is unset. */

@@ -16,15 +16,17 @@ type Output = { status: string; list: string; config: string; switch?: string }
 
 /**
  * A worker whose cswap answers from `output`; `poll()` runs one timer tick; `writes` records the commands
- * that change cswap. `usageThreshold`: the setting, unset when null.
+ * that change cswap, `queries` every command. `usageThreshold`: the setting, unset when null.
  */
 async function start(output: Output, usageThreshold: number | null = 80) {
   let tick = idle
   const writes: CswapQuery[] = []
+  const queries: CswapQuery[] = []
   const signIn = fakeSignIn()
   const worker = createWorker({
     login: signIn.begin,
     run: async (query) => {
+      queries.push(query)
       if (query === 'status' || query === 'list' || query === 'config') return output[query]
       writes.push(query)
       return query === 'switch' ? (output.switch ?? '') : `cswap ${query}: done\n`
@@ -37,7 +39,7 @@ async function start(output: Output, usageThreshold: number | null = 80) {
   })
   const host = mockHost({ settings: usageThreshold === null ? {} : { usageThreshold } })
   const mounted = await mountWorker({ default: worker.activate, deactivate: worker.deactivate }, { host })
-  return { host, mounted, writes, signIn, poll: () => tick() }
+  return { host, mounted, writes, queries, signIn, poll: () => tick() }
 }
 
 const SIGN_IN_LINK = 'https://claude.com/cai/oauth/authorize?code=true&state=s1'
@@ -459,7 +461,7 @@ void test('refuses a sign-in for an account that does not need one or is not at 
 })
 
 void test('posts the failure of a sign-in that ended while cswap still lists the account as needing one, and stops a running one on deactivate without posting its end', async () => {
-  const { mounted, signIn } = await start({ status: statusManaged(42), list: LIST, config: CONFIG })
+  const { mounted, signIn, queries } = await start({ status: statusManaged(42), list: LIST, config: CONFIG })
   await mounted.request('cswap.login', PERSONAL)
   signIn.end()
   await settle()
@@ -469,10 +471,25 @@ void test('posts the failure of a sign-in that ended while cswap still lists the
   await mounted.deactivate()
   await settle()
   assert.deepEqual([signIn.started, signIn.stopped], [[1, 1], [1]])
-  signIn.end()
+  const queried = queries.length
+  // A stopped login ends with an error, as cswap's own does.
+  signIn.end(new Error('The sign-in was stopped before it finished'))
   await settle()
   assert.deepEqual(
     mounted.posts.map((post) => post.event),
     ['cswap.loginEnded']
   )
+  assert.deepEqual(queries.slice(queried), [])
+})
+
+void test('posts at most 500 characters of a sign-in error, however long the line cswap printed', async () => {
+  const { mounted, signIn } = await start({ status: statusManaged(42), list: LIST, config: CONFIG })
+  await mounted.request('cswap.login', PERSONAL)
+  signIn.end(new Error(`Error: ${'x'.repeat(300_000)}`))
+  await settle()
+  // The error plus the e-mail and the JSON around them.
+  const posted = JSON.stringify(mounted.posts[0]?.payload)
+  assert.match(posted, /"ok":false,"error":"Error: xxx/)
+  assert.ok(posted.length <= 600, `posted ${posted.length} characters`)
+  await mounted.deactivate()
 })
