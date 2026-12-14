@@ -1,7 +1,7 @@
 // The only commands the plugin runs, without a shell: the queries `cswap status --json`, `cswap list --json`
 // and `cswap config list --json`, for the panel's on/off toggle `cswap switch --json` (a rotation, which
-// skips accounts that are off), `cswap enable N` and `cswap disable N`, and for its sign-in button
-// `cswap login N`, which runs until the sign-in ends.
+// skips accounts that are off), `cswap enable N` and `cswap disable N`, for its Use account button
+// `cswap switch N --json`, and for its sign-in button `cswap login N`, which runs until the sign-in ends.
 import type { ExecFileException } from 'node:child_process'
 
 /** The one call shape of `execFile` from node:child_process the runner makes; tests pass a fake. */
@@ -12,7 +12,7 @@ export type ExecFile = (
   callback: (error: ExecFileException | null, stdout: string, stderr: string) => void
 ) => unknown
 
-export type CswapQuery = 'status' | 'list' | 'config' | 'switch' | `${'enable' | 'disable'} ${number}`
+export type CswapQuery = 'status' | 'list' | 'config' | 'switch' | `${'enable' | 'disable' | 'switch'} ${number}`
 
 /** Runs one cswap command and resolves with its stdout. */
 export type RunCswap = (query: CswapQuery) => Promise<string>
@@ -22,10 +22,13 @@ const TIMEOUT_MS = 30_000
 const MAX_OUTPUT_BYTES = 1024 * 1024
 /** `enable N` or `disable N`, N a slot number: nothing else reaches those commands. */
 const TOGGLE = /^(enable|disable) ([1-9]\d{0,5})$/
+/** `switch N`, N a slot number: never an e-mail, an alias or an option such as `--force`. */
+const SWITCH_TO = /^switch ([1-9]\d{0,5})$/
 
-/** The argument list for `query`; any other value is refused, so nothing can reach `cswap switch N` or another command. */
+/** The argument list for `query`; any other value is refused, so nothing can reach another command. */
 function argumentsFor(query: string): readonly string[] {
   if (TOGGLE.test(query)) return query.split(' ')
+  if (SWITCH_TO.test(query)) return [...query.split(' '), '--json']
   switch (query) {
     case 'status':
       return ['status', '--json']

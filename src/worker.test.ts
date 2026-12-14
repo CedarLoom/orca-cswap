@@ -1,5 +1,5 @@
 // Runs the worker's activate(orca) over a mock host, with recorded cswap output in place of cswap.
-import { assert, mockHost, mountWorker, test } from 'orca/testing'
+import { assert, mockHost, mountWorker, test, type TestWorker } from 'orca/testing'
 import type { CswapLogin, CswapQuery } from './cswap-command'
 import { autoSwitchConfig, ERROR_ENVELOPE, LIST, NOW, STATUS_EXPIRED, statusManaged, switchResult } from './cswap-fixtures'
 import { createWorker } from './worker'
@@ -29,7 +29,7 @@ async function start(output: Output, usageThreshold: number | null = 80) {
       queries.push(query)
       if (query === 'status' || query === 'list' || query === 'config') return output[query]
       writes.push(query)
-      return query === 'switch' ? (output.switch ?? '') : `cswap ${query}: done\n`
+      return query.startsWith('switch') ? (output.switch ?? '') : `cswap ${query}: done\n`
     },
     every: (_ms, task) => {
       tick = task
@@ -63,6 +63,11 @@ function fakeSignIn() {
     }
   }
   return { begin, started, typed, stopped, end: (error?: Error) => finish?.(error) }
+}
+
+/** What the worker posted about sign-ins, without the account list each poll posts. */
+function signInPosts(mounted: TestWorker) {
+  return mounted.posts.filter((post) => post.event === 'cswap.loginEnded')
 }
 
 /** Lets the worker's handling of a sign-in's end run. */
@@ -443,7 +448,7 @@ void test('signs in again with cswap login N, types the code into it while it ru
   output.list = LIST.replace('2026-11-30T09:00:00Z', '2027-02-01T09:00:00Z')
   signIn.end()
   await settle()
-  assert.deepEqual(mounted.posts, [{ event: 'cswap.loginEnded', payload: { ok: true, email: 'personal@example.com', organizationUuid: '' } }])
+  assert.deepEqual(signInPosts(mounted), [{ event: 'cswap.loginEnded', payload: { ok: true, email: 'personal@example.com', organizationUuid: '' } }])
   assert.deepEqual(await mounted.request('cswap.loginCode', { code: 'abc#123' }), { ok: false, error: 'No sign-in is running' })
   await mounted.deactivate()
 })
@@ -465,7 +470,7 @@ void test('posts the failure of a sign-in that ended while cswap still lists the
   await mounted.request('cswap.login', PERSONAL)
   signIn.end()
   await settle()
-  const [ended] = mounted.posts
+  const [ended] = signInPosts(mounted)
   assert.match(JSON.stringify(ended?.payload), /"ok":false.*still reports that personal@example\.com needs a new sign-in/)
   await mounted.request('cswap.login', PERSONAL)
   await mounted.deactivate()
@@ -475,10 +480,7 @@ void test('posts the failure of a sign-in that ended while cswap still lists the
   // A stopped login ends with an error, as cswap's own does.
   signIn.end(new Error('The sign-in was stopped before it finished'))
   await settle()
-  assert.deepEqual(
-    mounted.posts.map((post) => post.event),
-    ['cswap.loginEnded']
-  )
+  assert.equal(signInPosts(mounted).length, 1)
   assert.deepEqual(queries.slice(queried), [])
 })
 
@@ -488,8 +490,70 @@ void test('posts at most 500 characters of a sign-in error, however long the lin
   signIn.end(new Error(`Error: ${'x'.repeat(300_000)}`))
   await settle()
   // The error plus the e-mail and the JSON around them.
-  const posted = JSON.stringify(mounted.posts[0]?.payload)
+  const posted = JSON.stringify(signInPosts(mounted)[0]?.payload)
   assert.match(posted, /"ok":false,"error":"Error: xxx/)
   assert.ok(posted.length <= 600, `posted ${posted.length} characters`)
+  await mounted.deactivate()
+})
+
+/** Account 3 of LIST: on, not active, signed in. */
+const LAB = { number: 3, email: 'lab@example.com', organizationUuid: '' }
+
+void test('makes an account that is on and signed in the active one with cswap switch N', async () => {
+  const { mounted, writes } = await start({ status: statusManaged(42), list: LIST, config: CONFIG, switch: switchResult(3) })
+  assert.deepEqual(await mounted.request('cswap.use', LAB), { ok: true })
+  assert.deepEqual(writes, ['switch 3'])
+  await mounted.deactivate()
+})
+
+void test('switches to no account that is off, needs a new sign-in or is no longer at that slot, and none when it already is the active one', async () => {
+  const { mounted, writes } = await start({ status: statusManaged(42), list: disabled(LIST, 3), config: CONFIG, switch: switchResult(3) })
+  const answers = await Promise.all([LAB, PERSONAL, { ...LAB, number: 2 }].map((input) => mounted.request('cswap.use', input)))
+  assert.deepEqual(
+    answers.map((answer) => (answer.ok ? null : answer.error)),
+    ['lab is off: switch it on first', 'personal@example.com needs a new sign-in first', 'The account list changed: refresh and try again']
+  )
+  assert.deepEqual(await mounted.request('cswap.use', WORK), { ok: true })
+  assert.deepEqual(writes, [])
+  await mounted.deactivate()
+})
+
+void test('fails a Use account that cswap answered with a switch to another account', async () => {
+  const { mounted } = await start({ status: statusManaged(42), list: LIST, config: CONFIG, switch: switchResult(2) })
+  assert.deepEqual(await mounted.request('cswap.use', LAB), { ok: false, error: 'cswap did not switch to lab' })
+  await mounted.deactivate()
+})
+
+void test('posts the accounts each poll listed to the open panels, and nothing when the list fails', async () => {
+  const output = { status: statusManaged(42), list: LIST, config: CONFIG }
+  const { mounted, poll } = await start(output)
+  output.list = 'Usage: cswap [-h]'
+  await poll()
+  const posted = mounted.posts.map((post) =>
+    post.event === 'cswap.accounts' && typeof post.payload === 'object' && post.payload !== null && 'fetchedAt' in post.payload && 'threshold' in post.payload
+      ? { fetchedAt: post.payload.fetchedAt, threshold: post.payload.threshold }
+      : post.event
+  )
+  assert.deepEqual(posted, [{ fetchedAt: NOW, threshold: 80 }])
+  await mounted.deactivate()
+})
+
+void test('cancels the running sign-in of the account that asks, and starts no other while it stops', async () => {
+  const { mounted, signIn } = await start({ status: statusManaged(42), list: LIST, config: CONFIG })
+  await mounted.request('cswap.login', PERSONAL)
+  assert.equal((await mounted.request('cswap.loginCancel', LAB)).ok, false)
+  assert.deepEqual(signIn.stopped, [])
+  assert.deepEqual(await mounted.request('cswap.loginCancel', PERSONAL), { ok: true })
+  await settle()
+  assert.deepEqual(signIn.stopped, [1])
+  const again = await mounted.request('cswap.login', PERSONAL)
+  assert.equal(again.ok, false)
+  assert.deepEqual(await mounted.request('cswap.loginCode', { code: 'abc#123' }), { ok: false, error: 'No sign-in is running' })
+
+  signIn.end(new Error('The sign-in was stopped before it finished'))
+  await settle()
+  assert.deepEqual(await mounted.request('cswap.login', PERSONAL), { ok: true, link: SIGN_IN_LINK })
+  assert.deepEqual(signIn.started, [1, 1])
+  assert.deepEqual(await mounted.request('cswap.loginCancel', LAB), { ok: false, error: 'Another account is signing in' })
   await mounted.deactivate()
 })
