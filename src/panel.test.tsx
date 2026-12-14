@@ -161,3 +161,98 @@ void test('keeps the refusal on the card that asked when the sign-in of another 
   assert.equal(view.find({ text: 'The sign-in was stopped before it finished' }), null)
   await view.unmount()
 })
+
+void test('offers Use account only on an account that is on, signed in and not active, and shows the worker refusal on its card', async () => {
+  const sent: AccountRef[] = []
+  const host = mockHost({
+    requests: {
+      'cswap.accounts': () => ACCOUNTS,
+      'cswap.use': (input) => {
+        sent.push(input)
+        return { ok: false, error: 'cswap did not switch to lab' }
+      }
+    }
+  })
+  const view = await mount(panel, { host })
+  // Account 1 of LIST needs a new sign-in and account 2 is active: only account 3 can be used.
+  assert.equal(view.findAll({ type: 'Button', text: 'Use account' }).length, 1)
+  await view.press({ type: 'Button', text: 'Use account' })
+  assert.deepEqual(sent, [{ number: 3, email: 'lab@example.com', organizationUuid: '' }])
+  assert.ok(view.find({ text: 'cswap did not switch to lab' }))
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+void test('shows the list the worker posts, and keeps the list on show while a refresh loads', async () => {
+  const renewed = {
+    ok: true as const,
+    accounts: parseList(LIST.replace('2026-11-30T09:00:00Z', '2027-02-01T09:00:00Z'), NOW),
+    threshold: 95,
+    config: { threshold: 90, weeklyThreshold: null, models: [] },
+    fetchedAt: NOW + 60_000
+  }
+  const held: ((answer: AccountsAnswer) => void)[] = []
+  const answers: (AccountsAnswer | Promise<AccountsAnswer>)[] = [ACCOUNTS, new Promise((resolve) => held.push(resolve))]
+  const host = mockHost({ requests: { 'cswap.accounts': () => answers.shift() ?? ACCOUNTS } })
+  const view = await mount(panel, { host })
+  const refreshing = view.press({ label: 'Refresh usage' })
+  await tick()
+  assert.equal(view.findAll({ type: 'Progress' }).length, 5)
+  const posting = view.post('cswap.accounts', renewed)
+  await tick()
+  assert.deepEqual(view.findAll({ type: 'Button', text: 'Sign in again' }), [])
+  // The refresh read cswap before the poll did, and answers after it.
+  held[0]?.(ACCOUNTS)
+  await Promise.all([refreshing, posting])
+  assert.deepEqual(view.findAll({ type: 'Button', text: 'Sign in again' }), [])
+  await view.unmount()
+})
+
+void test('keeps the list the worker posts when a refresh that started before it fails', async () => {
+  const renewed: AccountsAnswer = { ...ACCOUNTS, accounts: parseList(LIST.replace('2026-11-30T09:00:00Z', '2027-02-01T09:00:00Z'), NOW), fetchedAt: NOW + 60_000 }
+  const held: ((answer: AccountsAnswer) => void)[] = []
+  const answers: (AccountsAnswer | Promise<AccountsAnswer>)[] = [ACCOUNTS, new Promise((resolve) => held.push(resolve))]
+  const host = mockHost({ requests: { 'cswap.accounts': () => answers.shift() ?? ACCOUNTS } })
+  const view = await mount(panel, { host })
+  const refreshing = view.press({ label: 'Refresh usage' })
+  await tick()
+  const posting = view.post('cswap.accounts', renewed)
+  await tick()
+  held[0]?.({ ok: false, error: 'cswap list timed out' })
+  await Promise.all([refreshing, posting])
+  assert.deepEqual([view.findAll({ type: 'Progress' }).length, view.findAll({ type: 'Button', text: 'Sign in again' })], [5, []])
+  await view.unmount()
+})
+
+void test('sends the typed code with Submit code, and Cancel sign-in stops the sign-in and clears the card', async () => {
+  const codes: string[] = []
+  const cancelled: AccountRef[] = []
+  const host = mockHost({
+    requests: {
+      'cswap.accounts': () => ACCOUNTS,
+      'cswap.login': () => ({ ok: true, link: 'https://claude.com/cai/oauth/authorize?code=true&state=s1' }),
+      'cswap.loginCode': ({ code }) => {
+        codes.push(code)
+        return { ok: true }
+      },
+      'cswap.loginCancel': (input) => {
+        cancelled.push(input)
+        return { ok: true }
+      }
+    }
+  })
+  const view = await mount(panel, { host })
+  await view.press({ type: 'Button', text: 'Sign in again' })
+  assert.equal(view.find({ type: 'Button', text: 'Submit code' })?.props['disabled'], true)
+  await view.type({ label: 'Code from the sign-in page' }, 'abc#123')
+  await view.press({ type: 'Button', text: 'Submit code' })
+  assert.deepEqual(codes, ['abc#123'])
+
+  await view.press({ type: 'Button', text: 'Cancel sign-in' })
+  assert.deepEqual(cancelled, [{ number: 1, email: 'personal@example.com', organizationUuid: '' }])
+  assert.deepEqual(view.findAll({ type: 'Link' }), [])
+  assert.equal(view.find({ type: 'Button', text: 'Sign in again' })?.props['disabled'], false)
+  assert.deepEqual(view.errors, [])
+  assert.deepEqual(view.refusals, [])
+  await view.unmount()
+})

@@ -30,12 +30,18 @@ declare module 'orca' {
     'cswap.accounts': { output: AccountsAnswer }
     /** Switches an account on (`cswap enable`) or off (`cswap disable`, after a switch away when it is active). */
     'cswap.setOn': { input: SetOnInput; output: Outcome }
+    /** Makes an account that is on and needs no new sign-in the active one (`cswap switch N`). */
+    'cswap.use': { input: AccountRef; output: Outcome }
     /** Starts `cswap login N` for an account that needs a new sign-in, or answers the one already running for it. */
     'cswap.login': { input: AccountRef; output: LoginAnswer }
     /** Types the code into the running `cswap login`. */
     'cswap.loginCode': { input: LoginCodeInput; output: Outcome }
+    /** Stops the running `cswap login` of the account, which then ends as `cswap.loginEnded`; ok when none runs. */
+    'cswap.loginCancel': { input: AccountRef; output: Outcome }
   }
   interface PluginPanelEvents {
+    /** The accounts each status poll read, about once a minute and after each change. */
+    'cswap.accounts': Extract<AccountsAnswer, { ok: true }>
     /** The running `cswap login` of the account ended: ok once `cswap list` no longer reports it as needing a new sign-in. */
     'cswap.loginEnded': Outcome & Pick<AccountRef, 'email' | 'organizationUuid'>
   }

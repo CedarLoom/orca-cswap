@@ -23,12 +23,20 @@
         "ui": "components"
       }
     ],
+    "commands": [
+      {
+        "id": "cswap.togglePanel",
+        "title": "cswap: Show or hide the right sidebar with the cswap panel",
+        "action": "sidebar.right.toggle"
+      }
+    ],
     "statusBarItems": [
       {
         "id": "cswap-usage",
         "text": "cswap",
         "icon": "gauge",
-        "tooltip": "Active Claude account and its usage"
+        "tooltip": "Active Claude account and its usage",
+        "command": "cswap.togglePanel"
       }
     ],
     "settings": [

@@ -1,4 +1,4 @@
-// The security boundary: the runner starts only the three queries, `cswap switch --json` and
+// The security boundary: the runner starts only the three queries, `cswap switch [N] --json` and
 // `cswap enable|disable N`, and the sign-in only `cswap login N`, without a shell.
 import { assert, test } from 'orca/testing'
 import type { ExecFileException } from 'node:child_process'
@@ -28,13 +28,15 @@ void test('runs exactly cswap status --json, cswap list --json and cswap config 
   ])
 })
 
-void test('runs cswap switch --json, cswap enable N and cswap disable N, and fails enable on a non-zero exit', async () => {
+void test('runs cswap switch --json, cswap switch N --json, cswap enable N and cswap disable N, and fails enable on a non-zero exit', async () => {
   const { calls, run } = recordingExecFile()
   await run('switch')
+  await run('switch 3')
   await run('enable 1')
   await run('disable 123456')
   assert.deepEqual(calls, [
     { file: 'cswap', args: ['switch', '--json'], shell: false },
+    { file: 'cswap', args: ['switch', '3', '--json'], shell: false },
     { file: 'cswap', args: ['enable', '1'], shell: false },
     { file: 'cswap', args: ['disable', '123456'], shell: false }
   ])
@@ -45,7 +47,7 @@ void test('runs cswap switch --json, cswap enable N and cswap disable N, and fai
 
 void test('refuses every other command before anything runs', async () => {
   const { calls, run } = recordingExecFile()
-  const refused = ['switch 1', 'switch --to 1', 'status --json; cswap switch', 'add', 'constructor', '', 'enable', 'disable 0', 'enable 01', 'disable 1234567', 'enable 1 --x', 'enable 1\n', 'remove 1']
+  const refused = ['switch 1 --force', 'switch personal@example.com', 'switch 0', 'switch 1234567', 'switch --to 1', 'status --json; cswap switch', 'add', 'constructor', '', 'enable', 'disable 0', 'enable 01', 'disable 1234567', 'enable 1 --x', 'enable 1\n', 'remove 1']
   await Promise.all(refused.map((query) => assert.rejects(run(query), /is not an allowed command/)))
   assert.deepEqual(calls, [])
 })
