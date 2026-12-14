@@ -196,9 +196,9 @@ async function refreshStatus(orca: OrcaWorkerApi, { run, now }: WorkerDeps, read
   try {
     // A disabled account is held out of rotation on purpose: no warning for it unless it is in use.
     // A healthy one stays in, so its notified marker is cleared.
-    const list = await run('list')
+    // Stamped before the read: the panel orders lists by when cswap was asked.
     const fetchedAt = now()
-    const listed = parseList(list, fetchedAt)
+    const listed = parseList(await run('list'), fetchedAt)
     reading = accountsReading(listed, fetchedAt, override, config)
     for (const account of listed) ownLines.set(accountKey(account), account.threshold)
     // The status account is the active one even when the list, read later, says otherwise.
@@ -231,9 +231,9 @@ function accountsReading(accounts: Account[], fetchedAt: number, override: numbe
 
 async function listAccounts(orca: OrcaWorkerApi, { run, now }: WorkerDeps, readConfig: ConfigReader): Promise<AccountsAnswer> {
   try {
-    const list = await run('list')
+    // Stamped before the read: the panel orders lists by when cswap was asked.
     const fetchedAt = now()
-    const accounts = parseList(list, fetchedAt)
+    const accounts = parseList(await run('list'), fetchedAt)
     return accountsReading(accounts, fetchedAt, await readOverride(orca), await readConfig())
   } catch (error) {
     return { ok: false, error: message(error) }
