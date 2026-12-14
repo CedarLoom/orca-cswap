@@ -1,5 +1,4 @@
 {
   "$schema": "https://cedarloom.github.io/cedarloom/schema/cedarloom.json",
-  "trustedAuthors": ["coderabbitai[bot]"],
-  "merge": true
+  "trustedAuthors": ["coderabbitai[bot]"]
 }
