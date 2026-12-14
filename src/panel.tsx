@@ -50,6 +50,8 @@ import {
 const answer = atom<AccountsAnswer | null>(null)
 /** Counts the loads, so an older one that answers late does not replace a newer answer. */
 let loads = 0
+/** Counts the lists the worker posted, so a load that fails after one arrived leaves that list on show. */
+let posted = 0
 
 /** Shows `next` unless the list on show was read later, as when a poll's list arrived during a load. */
 function show(next: AccountsAnswer): void {
@@ -58,13 +60,19 @@ function show(next: AccountsAnswer): void {
 
 async function load(): Promise<void> {
   const id = ++loads
+  const postedBefore = posted
   let next: AccountsAnswer
   try {
     next = await plugin.request('cswap.accounts')
   } catch (error) {
     next = { ok: false, error: error instanceof Error ? error.message : String(error) }
   }
-  if (id === loads) show(next)
+  if (id === loads && (next.ok || posted === postedBefore)) show(next)
+}
+
+function showPosted(next: AccountsAnswer): void {
+  posted++
+  show(next)
 }
 
 /** True while a toggle or a switch to another account runs: every switch and Use account button waits for it. */
@@ -177,7 +185,7 @@ export function setup(ctx: PanelContext): void {
   // The worker keeps `cswap login` running until the sign-in ends, then tells the panel.
   ctx.subscriptions.push(
     // Each status poll's list, so an open panel follows cswap without a refresh.
-    plugin.on('cswap.accounts', show),
+    plugin.on('cswap.accounts', showPosted),
     plugin.on('cswap.loginEnded', (ended) => {
       // Only the card of the account that ended: another card may show its own refusal.
       update(signIn, (current) => {

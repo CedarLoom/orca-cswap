@@ -208,6 +208,22 @@ void test('shows the list the worker posts, and keeps the list on show while a r
   await view.unmount()
 })
 
+void test('keeps the list the worker posts when a refresh that started before it fails', async () => {
+  const renewed: AccountsAnswer = { ...ACCOUNTS, accounts: parseList(LIST.replace('2026-11-30T09:00:00Z', '2027-02-01T09:00:00Z'), NOW), fetchedAt: NOW + 60_000 }
+  const held: ((answer: AccountsAnswer) => void)[] = []
+  const answers: (AccountsAnswer | Promise<AccountsAnswer>)[] = [ACCOUNTS, new Promise((resolve) => held.push(resolve))]
+  const host = mockHost({ requests: { 'cswap.accounts': () => answers.shift() ?? ACCOUNTS } })
+  const view = await mount(panel, { host })
+  const refreshing = view.press({ label: 'Refresh usage' })
+  await tick()
+  const posting = view.post('cswap.accounts', renewed)
+  await tick()
+  held[0]?.({ ok: false, error: 'cswap list timed out' })
+  await Promise.all([refreshing, posting])
+  assert.deepEqual([view.findAll({ type: 'Progress' }).length, view.findAll({ type: 'Button', text: 'Sign in again' })], [5, []])
+  await view.unmount()
+})
+
 void test('sends the typed code with Submit code, and Cancel sign-in stops the sign-in and clears the card', async () => {
   const codes: string[] = []
   const cancelled: AccountRef[] = []

@@ -518,8 +518,11 @@ void test('switches to no account that is off, needs a new sign-in or is no long
   await mounted.deactivate()
 })
 
-void test('fails a Use account that cswap answered with a switch to another account', async () => {
-  const { mounted } = await start({ status: statusManaged(42), list: LIST, config: CONFIG, switch: switchResult(2) })
+void test('fails a Use account that cswap answered with a switch to another account, also one moved to that slot', async () => {
+  const output = { status: statusManaged(42), list: LIST, config: CONFIG, switch: switchResult(2) }
+  const { mounted } = await start(output)
+  assert.deepEqual(await mounted.request('cswap.use', LAB), { ok: false, error: 'cswap did not switch to lab' })
+  output.switch = switchResult(3).replace('lab@example.com', 'moved@example.com')
   assert.deepEqual(await mounted.request('cswap.use', LAB), { ok: false, error: 'cswap did not switch to lab' })
   await mounted.deactivate()
 })

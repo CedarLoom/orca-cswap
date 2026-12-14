@@ -196,9 +196,9 @@ async function refreshStatus(orca: OrcaWorkerApi, { run, now }: WorkerDeps, read
   try {
     // A disabled account is held out of rotation on purpose: no warning for it unless it is in use.
     // A healthy one stays in, so its notified marker is cleared.
-    // Stamped before the read: the panel orders lists by when cswap was asked.
+    // Stamped before the read: the panel orders lists by when cswap was asked. Sign-ins expire by the time it answered.
     const fetchedAt = now()
-    const listed = parseList(await run('list'), fetchedAt)
+    const listed = parseList(await run('list'), now())
     reading = accountsReading(listed, fetchedAt, override, config)
     for (const account of listed) ownLines.set(accountKey(account), account.threshold)
     // The status account is the active one even when the list, read later, says otherwise.
@@ -231,9 +231,9 @@ function accountsReading(accounts: Account[], fetchedAt: number, override: numbe
 
 async function listAccounts(orca: OrcaWorkerApi, { run, now }: WorkerDeps, readConfig: ConfigReader): Promise<AccountsAnswer> {
   try {
-    // Stamped before the read: the panel orders lists by when cswap was asked.
+    // Stamped before the read: the panel orders lists by when cswap was asked. Sign-ins expire by the time it answered.
     const fetchedAt = now()
-    const accounts = parseList(await run('list'), fetchedAt)
+    const accounts = parseList(await run('list'), now())
     return accountsReading(accounts, fetchedAt, await readOverride(orca), await readConfig())
   } catch (error) {
     return { ok: false, error: message(error) }
@@ -292,7 +292,7 @@ async function finishLogin(deps: WorkerDeps, ref: AccountRef, login: CswapLogin,
 
 /** Disables an account; an active one is first switched away from by cswap's rotation, which skips accounts that are off. */
 async function switchOff(run: RunCswap, account: Account): Promise<void> {
-  if (account.active && parseSwitch(await run('switch')) === account.number) throw new Error(`cswap switched to ${account.name} itself, so it stays on`)
+  if (account.active && parseSwitch(await run('switch')).number === account.number) throw new Error(`cswap switched to ${account.name} itself, so it stays on`)
   try {
     await run(`disable ${account.number}`)
   } catch (error) {
@@ -320,7 +320,9 @@ async function use(deps: WorkerDeps, ref: AccountRef): Promise<void> {
   if (account.active) return
   if (account.disabled) throw new Error(`${account.name} is off: switch it on first`)
   if (account.loginExpired) throw new Error(`${account.name} needs a new sign-in first`)
-  if (parseSwitch(await deps.run(`switch ${account.number}`)) !== account.number) throw new Error(`cswap did not switch to ${account.name}`)
+  // A `cswap move` between the list and the switch may have put another account at that slot.
+  const to = parseSwitch(await deps.run(`switch ${account.number}`))
+  if (to.number !== account.number || to.email !== account.email) throw new Error(`cswap did not switch to ${account.name}`)
 }
 
 /**
