@@ -499,8 +499,16 @@ void test('posts at most 500 characters of a sign-in error, however long the lin
 /** Account 3 of LIST: on, not active, signed in. */
 const LAB = { number: 3, email: 'lab@example.com', organizationUuid: '' }
 
+/** `cswap status --json` with account 3 (`lab@example.com`) active, under `organizationUuid`. */
+function statusLab(organizationUuid = ''): string {
+  return statusManaged(42)
+    .replace('"number":2', '"number":3')
+    .replace('work@example.com', 'lab@example.com')
+    .replace('00000000-0000-4000-8000-000000000002', organizationUuid)
+}
+
 void test('makes an account that is on and signed in the active one with cswap switch N', async () => {
-  const { mounted, writes } = await start({ status: statusManaged(42), list: LIST, config: CONFIG, switch: switchResult(3) })
+  const { mounted, writes } = await start({ status: statusLab(), list: LIST, config: CONFIG, switch: switchResult(3) })
   assert.deepEqual(await mounted.request('cswap.use', LAB), { ok: true })
   assert.deepEqual(writes, ['switch 3'])
   await mounted.deactivate()
@@ -519,10 +527,13 @@ void test('switches to no account that is off, needs a new sign-in or is no long
 })
 
 void test('fails a Use account that cswap answered with a switch to another account, also one moved to that slot', async () => {
-  const output = { status: statusManaged(42), list: LIST, config: CONFIG, switch: switchResult(2) }
+  const output = { status: statusLab(), list: LIST, config: CONFIG, switch: switchResult(2) }
   const { mounted } = await start(output)
   assert.deepEqual(await mounted.request('cswap.use', LAB), { ok: false, error: 'cswap did not switch to lab' })
   output.switch = switchResult(3).replace('lab@example.com', 'moved@example.com')
+  assert.deepEqual(await mounted.request('cswap.use', LAB), { ok: false, error: 'cswap did not switch to lab' })
+  output.switch = switchResult(3)
+  output.status = statusLab('00000000-0000-4000-8000-000000000004')
   assert.deepEqual(await mounted.request('cswap.use', LAB), { ok: false, error: 'cswap did not switch to lab' })
   await mounted.deactivate()
 })

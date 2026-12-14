@@ -170,6 +170,10 @@ function accountKey(account: Pick<Account, 'email' | 'organizationUuid'>): strin
   return `${account.email}:${account.organizationUuid}`
 }
 
+function sameAccount(a: Pick<Account, 'email' | 'organizationUuid'>, b: Pick<Account, 'email' | 'organizationUuid'>): boolean {
+  return a.email === b.email && a.organizationUuid === b.organizationUuid
+}
+
 async function refreshStatus(orca: OrcaWorkerApi, { run, now }: WorkerDeps, readConfig: ConfigReader, ownLines: OwnLines): Promise<void> {
   let active: ActiveAccount
   let override: number | null
@@ -260,7 +264,7 @@ function isLoginCode(input: unknown): input is LoginCodeInput {
 /** The account at `ref`'s slot; a slot number from an older list may name another account now. */
 function atSlot(accounts: readonly Account[], ref: AccountRef): Account {
   const account = accounts.find((candidate) => candidate.number === ref.number)
-  if (account?.email !== ref.email || account.organizationUuid !== ref.organizationUuid) throw new Error('The account list changed: refresh and try again')
+  if (account === undefined || !sameAccount(account, ref)) throw new Error('The account list changed: refresh and try again')
   return account
 }
 
@@ -320,9 +324,12 @@ async function use(deps: WorkerDeps, ref: AccountRef): Promise<void> {
   if (account.active) return
   if (account.disabled) throw new Error(`${account.name} is off: switch it on first`)
   if (account.loginExpired) throw new Error(`${account.name} needs a new sign-in first`)
-  // A `cswap move` between the list and the switch may have put another account at that slot.
+  // A `cswap move` between the list and the switch may have put another account at that slot,
+  // including another organization with the same e-mail, which `cswap switch --json` does not name.
   const to = parseSwitch(await deps.run(`switch ${account.number}`))
   if (to.number !== account.number || to.email !== account.email) throw new Error(`cswap did not switch to ${account.name}`)
+  const active = parseStatus(await deps.run('status'), deps.now())
+  if (active.kind !== 'managed' || !sameAccount(active.account, account)) throw new Error(`cswap did not switch to ${account.name}`)
 }
 
 /**
