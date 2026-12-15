@@ -3,14 +3,14 @@
 # the release is 3 days old (cooldown): a release withdrawn within that time never reaches a version-update pull
 # request. Security updates are not delayed (the cooldown applies to version updates only).
 # Each group takes minor and patch updates only: a major opens its own pull request per dependency, so it gets its own
-# review and a failing major does not hold back the patches. Each ecosystem allows up to 10 open pull requests so open
-# majors leave room for the weekly minor and patch group.
+# review and a failing major does not hold back the patches. Every entry allows 200 open pull requests, more
+# than its dependencies, so open majors cannot block the weekly group.
 version: 2
 updates:
   - package-ecosystem: github-actions
     commit-message: { prefix: chore, include: scope }
     directory: /
-    open-pull-requests-limit: 10
+    open-pull-requests-limit: 200
     schedule:
       interval: weekly
     cooldown:
@@ -22,7 +22,7 @@ updates:
   - package-ecosystem: npm
     commit-message: { prefix: chore, include: scope }
     directory: /
-    open-pull-requests-limit: 10
+    open-pull-requests-limit: 200
     schedule:
       interval: weekly
     cooldown:
