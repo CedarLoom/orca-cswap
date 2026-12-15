@@ -3,14 +3,14 @@
 import { assert, test } from 'orca/testing'
 import type { ExecFileException } from 'node:child_process'
 import { EventEmitter } from 'node:events'
-import { createCswapRunner, startCswapLogin, type ExecFile, type Spawn } from './cswap-command'
+import { createCswapRunner, startCswapLogin, type After, type ExecFile, type Spawn } from './cswap-command'
 
 /** `error`: what the fake cswap exits with beside its output. */
-function recordingExecFile(error: ExecFileException | null = null) {
+function recordingExecFile(error: ExecFileException | null = null, stdout = '{"schemaVersion": 1}\n', stderr = 'Error: Account-1 does not exist') {
   const calls: { file: string; args: string[]; shell: boolean }[] = []
   const execFile: ExecFile = (file, args, options, callback) => {
     calls.push({ file, args: [...args], shell: options.shell })
-    callback(error, '{"schemaVersion": 1}\n', 'Error: Account-1 does not exist')
+    callback(error, stdout, stderr)
     return undefined
   }
   return { calls, run: createCswapRunner(execFile) }
@@ -52,9 +52,23 @@ void test('refuses every other command before anything runs', async () => {
   assert.deepEqual(calls, [])
 })
 
+void test('names the cause when a --json command is killed after partial output, and when cswap is not on PATH', async () => {
+  const timedOut = recordingExecFile(Object.assign(new Error('Command failed'), { killed: true, code: null, signal: 'SIGTERM' as const }), '{"schemaVersion":')
+  await assert.rejects(timedOut.run('status'), /cswap status timed out after 30 seconds/)
+
+  const tooBig = recordingExecFile(Object.assign(new Error('stdout maxBuffer length exceeded'), { code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' }), '{"schemaVersion":')
+  await assert.rejects(tooBig.run('list'), /cswap list exceeded the output limit/)
+
+  const signaled = recordingExecFile(Object.assign(new Error('Command failed'), { killed: false, code: null, signal: 'SIGKILL' as const }), '{"schemaVersion":')
+  await assert.rejects(signaled.run('switch'), /cswap switch was killed by SIGKILL/)
+
+  const missing = recordingExecFile(Object.assign(new Error('spawn cswap ENOENT'), { code: 'ENOENT' }), '', '')
+  await assert.rejects(missing.run('status'), /cswap was not found on PATH/)
+})
+
 const fakeStream = () => Object.assign(new EventEmitter(), { setEncoding: () => undefined })
 
-/** A fake `cswap login` process: `print` writes to its output, `exit` ends it. */
+/** A fake `cswap login` process: `print` writes to its output, `exit` ends it, `fail` emits a spawn error. */
 function fakeLogin() {
   const calls: { file: string; args: string[]; shell: boolean }[] = []
   const typed: string[] = []
@@ -75,20 +89,47 @@ function fakeLogin() {
     signals,
     spawn,
     print: (name: 'stdout' | 'stderr', text: string) => child[name].emit('data', text),
-    exit: (code: number | null) => child.emit('close', code)
+    exit: (code: number | null) => child.emit('close', code),
+    fail: (error: Error & { code?: string }) => child.emit('error', error)
   }
 }
 
-void test('runs exactly cswap login N, without --browser or a shell, and refuses any other slot before anything runs', async () => {
+/** Fake `After` scheduler: `advance` fires every timer whose delay has elapsed. */
+function fakeClock() {
+  let now = 0
+  const timers = new Set<{ at: number; task: () => void }>()
+  const after: After = (ms, task) => {
+    const entry = { at: now + ms, task }
+    timers.add(entry)
+    return () => void timers.delete(entry)
+  }
+  const advance = (ms: number): void => {
+    now += ms
+    for (const entry of timers) {
+      if (entry.at > now) continue
+      timers.delete(entry)
+      entry.task()
+    }
+  }
+  return { after, advance }
+}
+
+void test('runs exactly cswap login N, without --browser or a shell, up to slot 999999, and refuses any other slot before anything runs', async () => {
   const fake = fakeLogin()
   const login = startCswapLogin(fake.spawn, 7)
   fake.exit(1)
   await assert.rejects(login.link)
+  const lastSlot = startCswapLogin(fake.spawn, 999_999)
+  fake.exit(0)
+  await lastSlot.ended
   for (const number of [0, -1, 1.5, 1_000_000, Number.NaN]) assert.throws(() => startCswapLogin(fake.spawn, number), /is not an allowed command/)
-  assert.deepEqual(fake.calls, [{ file: 'cswap', args: ['login', '7'], shell: false }])
+  assert.deepEqual(fake.calls, [
+    { file: 'cswap', args: ['login', '7'], shell: false },
+    { file: 'cswap', args: ['login', '999999'], shell: false }
+  ])
 })
 
-void test('answers the first Claude sign-in link of a complete line and at most 2048 characters, without the terminal escapes around it', async () => {
+void test('answers the first Claude sign-in link of a complete line and at most 2048 characters, without the terminal escapes around it, and resolves on clean exit', async () => {
   const fake = fakeLogin()
   const login = startCswapLogin(fake.spawn, 1)
   fake.print('stderr', `A new version is out: https://example.com/claude?x=1 and https://claude.ai/download\nhttps://claude.ai/oauth/authorize?state=${'s'.repeat(2048)}\n`)
@@ -96,6 +137,29 @@ void test('answers the first Claude sign-in link of a complete line and at most 
   fake.print('stdout', 'orize?code=true&state=s1\u001b]8;;\u0007\nPaste code here if prompted > ')
   assert.equal(await login.link, 'https://claude.com/cai/oauth/authorize?code=true&state=s1')
   fake.exit(0)
+  assert.equal(await login.ended, undefined)
+})
+
+void test('waits for the newline of a link split across chunks, fails link on a clean exit without one, and reports cswap not on PATH', async () => {
+  const split = fakeLogin()
+  const splitLogin = startCswapLogin(split.spawn, 1)
+  split.print('stdout', 'Open: https://claude.com/cai/oauth/authorize?code=true&state=part')
+  split.print('stdout', '2\n')
+  assert.equal(await splitLogin.link, 'https://claude.com/cai/oauth/authorize?code=true&state=part2')
+  split.exit(0)
+  await splitLogin.ended
+
+  const empty = fakeLogin()
+  const emptyLogin = startCswapLogin(empty.spawn, 2)
+  empty.exit(0)
+  await emptyLogin.ended
+  await assert.rejects(emptyLogin.link, /cswap login 2 ended without printing a sign-in link/)
+
+  const missing = fakeLogin()
+  const missingLogin = startCswapLogin(missing.spawn, 3)
+  missing.fail(Object.assign(new Error('spawn cswap ENOENT'), { code: 'ENOENT' }))
+  await assert.rejects(missingLogin.ended, /cswap was not found on PATH/)
+  await assert.rejects(missingLogin.link, /cswap was not found on PATH/)
 })
 
 void test('types the code with a newline, and ends with cswap error line on a non-zero exit', async () => {
@@ -109,12 +173,33 @@ void test('types the code with a newline, and ends with cswap error line on a no
   await assert.rejects(login.link, /Error: You signed in as other@example\.com, but Account 1/)
 })
 
-void test('stops with one interrupt, which lets cswap clean up, and reports the stopped sign-in as not finished though cswap exits 0', async () => {
-  const fake = fakeLogin()
-  const login = startCswapLogin(fake.spawn, 1)
-  login.stop()
-  login.stop()
-  assert.deepEqual(fake.signals, ['SIGINT'])
-  fake.exit(0)
-  await assert.rejects(login.ended, /stopped before it finished/)
+void test('stops with one interrupt, escalates to SIGKILL after a grace period when it hangs, and cancels the forced kill once cswap exits', async () => {
+  const cleanClock = fakeClock()
+  const clean = fakeLogin()
+  const cleanLogin = startCswapLogin(clean.spawn, 1, cleanClock.after)
+  cleanLogin.stop()
+  cleanLogin.stop()
+  assert.deepEqual(clean.signals, ['SIGINT'])
+  clean.exit(0)
+  await assert.rejects(cleanLogin.ended, /stopped before it finished/)
+  cleanClock.advance(60_000)
+  assert.deepEqual(clean.signals, ['SIGINT'])
+
+  const stuckClock = fakeClock()
+  const stuck = fakeLogin()
+  const stuckLogin = startCswapLogin(stuck.spawn, 2, stuckClock.after)
+  let ended = false
+  const outcome = stuckLogin.ended.catch((error: unknown) => {
+    ended = true
+    return error
+  })
+  stuckLogin.stop()
+  stuckLogin.stop()
+  await Promise.resolve()
+  assert.deepEqual(stuck.signals, ['SIGINT'])
+  assert.equal(ended, false)
+  stuckClock.advance(10_000)
+  assert.deepEqual(stuck.signals, ['SIGINT', 'SIGKILL'])
+  const error = await outcome
+  assert.match(error instanceof Error ? error.message : String(error), /stopped before it finished/)
 })

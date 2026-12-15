@@ -74,15 +74,27 @@ function withLine(line: number): (number | null)[] {
 }
 
 void test('reads the switch lines of cswap, a percent outside 0 to 100 as unset', () => {
+  assert.deepEqual(withLine(0), [null, 0, null])
   assert.deepEqual(withLine(85), [null, 85, null])
+  assert.deepEqual(withLine(100), [null, 100, null])
   assert.deepEqual(withLine(150), [null, null, null])
+  assert.deepEqual(parseConfig(autoSwitchConfig(0, 100)), { threshold: 0, weeklyThreshold: 100, models: [] })
   assert.deepEqual(parseConfig(autoSwitchConfig(-5, 120, 'Opus, Fable')), { threshold: null, weeklyThreshold: null, models: ['opus', 'fable'] })
+})
+
+void test('reads a 5-hour pct of 0 or null and refuses a negative one', () => {
+  const zero = parseStatus(statusManaged(0), NOW)
+  assert.equal(zero.kind === 'managed' ? zero.account.fiveHour.pct : undefined, 0)
+  const missing = parseStatus(statusManaged(42).replace('"pct":42', '"pct":null'), NOW)
+  assert.equal(missing.kind === 'managed' ? missing.account.fiveHour.pct : undefined, null)
+  assert.throws(() => parseStatus(statusManaged(-1), NOW), /usage.fiveHour.pct/)
 })
 
 void test('refuses an unknown shape instead of reading part of it', () => {
   assert.throws(() => parseStatus('Usage: cswap [-h]', NOW), /not JSON/)
   assert.throws(() => parseStatus('{"schemaVersion": 2, "active": null}', NOW), /schemaVersion 2/)
   assert.throws(() => parseStatus(ERROR_ENVELOPE, NOW), /No accounts are managed yet/)
+  assert.throws(() => parseStatus(STATUS_EXPIRED.replace('"token_expired"', '"ok"'), NOW), /usage is null while usageStatus is ok/)
   assert.throws(() => parseStatus(statusManaged(42).replace('"pct":42', '"pct":"42"'), NOW), /usage.fiveHour.pct/)
   assert.throws(() => parseList('{"schemaVersion": 1, "accounts": {}}', NOW), /accounts is not a list/)
   assert.throws(() => parseList(LIST.replace('"active": true', '"active": "yes"'), NOW), /active is not a boolean/)
