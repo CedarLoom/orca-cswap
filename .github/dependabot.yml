@@ -5,6 +5,7 @@
 version: 2
 updates:
   - package-ecosystem: github-actions
+    commit-message: { prefix: chore, include: scope }
     directory: /
     schedule:
       interval: weekly
@@ -14,6 +15,7 @@ updates:
       actions:
         patterns: ['*']
   - package-ecosystem: npm
+    commit-message: { prefix: chore, include: scope }
     directory: /
     schedule:
       interval: weekly
