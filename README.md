@@ -63,7 +63,7 @@ When the saved sign-in of an account in cswap has expired, the plugin:
 
 ## Turning an account off
 
-Each card has a switch, `#N on`. An account you turn off keeps its sign-in and settings. It stays in the panel, greyed out and marked `Off`, without usage bars. cswap's auto-switch and `cswap switch` without an account skip it, and the plugin neither alerts nor warns for it while it is not the active one. Turn it on again to put it back in the rotation; it needs no new sign-in unless its sign-in has expired.
+Each card has a switch, `#N on`. An account you turn off keeps its sign-in and settings. It stays in the panel, greyed out and marked `Off`, without usage bars unless it is still the active one. cswap's auto-switch and `cswap switch` without an account skip it, and the plugin neither alerts nor warns for it while it is not the active one. Turn it on again to put it back in the rotation; it needs no new sign-in unless its sign-in has expired.
 
 The switch is cswap's own flag: turning an account off runs `cswap disable N`, turning it on runs `cswap enable N`. `cswap switch N` still reaches an account that is off. When you turn off the active account, the plugin first runs `cswap switch`, which moves to the next account that is on, and turns it off only after that switch. The plugin refuses to turn off the last account that is on.
 

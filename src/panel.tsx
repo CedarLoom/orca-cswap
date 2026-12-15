@@ -65,7 +65,7 @@ async function load(): Promise<void> {
   try {
     next = await plugin.request('cswap.accounts')
   } catch (error) {
-    next = { ok: false, error: error instanceof Error ? error.message : String(error) }
+    next = { ok: false, error: errorText(error) }
   }
   if (id === loads && (next.ok || posted === postedBefore)) show(next)
 }
