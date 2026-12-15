@@ -2,11 +2,15 @@
 # Not covered: node-version and the tool versions, pinned in the reusable workflows of CedarLoom/.github. Each version update waits until
 # the release is 3 days old (cooldown): a release withdrawn within that time never reaches a version-update pull
 # request. Security updates are not delayed (the cooldown applies to version updates only).
+# Each group takes minor and patch updates only: a major opens its own pull request per dependency, so it gets its own
+# review and a failing major does not hold back the patches. Each ecosystem allows up to 10 open pull requests so open
+# majors leave room for the weekly minor and patch group.
 version: 2
 updates:
   - package-ecosystem: github-actions
     commit-message: { prefix: chore, include: scope }
     directory: /
+    open-pull-requests-limit: 10
     schedule:
       interval: weekly
     cooldown:
@@ -14,9 +18,11 @@ updates:
     groups:
       actions:
         patterns: ['*']
+        update-types: [minor, patch]
   - package-ecosystem: npm
     commit-message: { prefix: chore, include: scope }
     directory: /
+    open-pull-requests-limit: 10
     schedule:
       interval: weekly
     cooldown:
@@ -24,6 +30,7 @@ updates:
     groups:
       npm:
         patterns: ['*']
+        update-types: [minor, patch]
     ignore:
       # The typings match the Node.js major the plugin and CI run on, bumped by hand with node-version in CedarLoom/.github.
       - dependency-name: '@types/node'
