@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.0](https://github.com/CedarLoom/orca-cswap/compare/v0.4.0...v0.5.0) (2026-12-14)
+
+
+### Features
+
+* use an account from its card, live panel updates, status bar toggle and sign-in cancel ([#64](https://github.com/CedarLoom/orca-cswap/issues/64)) ([6792ab4](https://github.com/CedarLoom/orca-cswap/commit/6792ab43acffeca64b977dd8d6c8dfdeeaf77bd6))
+
 ## [0.4.0](https://github.com/CedarLoom/orca-cswap/compare/v0.3.0...v0.4.0) (2026-12-11)
 
 
