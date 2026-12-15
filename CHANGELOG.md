@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.1](https://github.com/CedarLoom/orca-cswap/compare/v0.5.0...v0.5.1) (2026-12-15)
+
+
+### Bug fixes
+
+* **cswap-command:** kill stuck sign-in after grace period, name killed causes, and test gaps ([#81](https://github.com/CedarLoom/orca-cswap/issues/81)) ([bcfeb5d](https://github.com/CedarLoom/orca-cswap/commit/bcfeb5d6d5e984f23df4ce447a7b4b9484c7840c))
+
 ## [0.5.0](https://github.com/CedarLoom/orca-cswap/compare/v0.4.0...v0.5.0) (2026-12-14)
 
 
