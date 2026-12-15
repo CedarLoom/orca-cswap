@@ -3,7 +3,7 @@
   "private": true,
   "license": "MIT",
   "scripts": {
-    "typecheck": "tsc -p tsconfig.worker.json && tsc -p tsconfig.panel.json && tsc -p tsconfig.test.json",
+    "typecheck": "node scripts/tsconfig-standard.mjs && tsc -p tsconfig.worker.json && tsc -p tsconfig.panel.json && tsc -p tsconfig.test.json",
     "lint": "oxlint"
   },
   "devDependencies": {
