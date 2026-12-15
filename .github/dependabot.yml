@@ -3,7 +3,8 @@
 # the release is 3 days old (cooldown): a release withdrawn within that time never reaches a version-update pull
 # request. Security updates are not delayed (the cooldown applies to version updates only).
 # Each group takes minor and patch updates only: a major opens its own pull request per dependency, so it gets its own
-# review and a failing major does not hold back the patches.
+# review and a failing major does not hold back the patches, unless five version-update pull requests of the entry are
+# open: GitHub's default limit then holds back new ones, the group included, until one is merged or closed.
 # Security updates are grouped the same way, in the *-security groups.
 version: 2
 updates:
