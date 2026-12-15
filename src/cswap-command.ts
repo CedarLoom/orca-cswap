@@ -43,6 +43,19 @@ function argumentsFor(query: string): readonly string[] {
   }
 }
 
+/** Why `execFile` killed the command, or null when it ended on its own. */
+function killedCause(query: string, error: ExecFileException): string | null {
+  if (error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') return `cswap ${query} exceeded the output limit`
+  if (error.killed) return `cswap ${query} timed out after ${TIMEOUT_MS / 1000} seconds`
+  if (error.signal) return `cswap ${query} was killed by ${error.signal}`
+  return null
+}
+
+function commandError(query: string, error: ExecFileException | null, stderr: string): Error {
+  if (error?.code === 'ENOENT') return new Error('cswap was not found on PATH')
+  return new Error(stderr.trim().split('\n')[0] || error?.message || `cswap ${query} printed nothing`)
+}
+
 /** Takes any string: a query other than the allowed ones is refused before anything runs. */
 export function createCswapRunner(execFile: ExecFile): (query: string) => Promise<string> {
   return (query) =>
@@ -53,11 +66,12 @@ export function createCswapRunner(execFile: ExecFile): (query: string) => Promis
         args,
         { shell: false, timeout: TIMEOUT_MS, maxBuffer: MAX_OUTPUT_BYTES, encoding: 'utf8', windowsHide: true },
         (error, stdout, stderr) => {
+          const killed = error === null ? null : killedCause(query, error)
+          if (killed !== null) reject(new Error(killed))
           // With --json, cswap prints its error envelope on stdout and exits non-zero: the parser reads it.
           // enable and disable have no --json: a non-zero exit fails them even after output.
-          if (stdout.trim() !== '' && (error === null || args.at(-1) === '--json')) resolve(stdout)
-          else if (error?.code === 'ENOENT') reject(new Error('cswap was not found on PATH'))
-          else reject(new Error(stderr.trim().split('\n')[0] || error?.message || `cswap ${query} printed nothing`))
+          else if (stdout.trim() !== '' && (error === null || (args.at(-1) === '--json' && typeof error.code === 'number'))) resolve(stdout)
+          else reject(commandError(query, error, stderr))
         }
       )
     })
@@ -70,10 +84,18 @@ export type LoginChild = {
   readonly stdin: { write(data: string): unknown; on(event: 'error', listener: () => void): unknown }
   on(event: 'error', listener: (error: Error & { code?: string }) => void): unknown
   on(event: 'close', listener: (code: number | null) => void): unknown
-  kill(signal: 'SIGINT'): unknown
+  kill(signal: 'SIGINT' | 'SIGKILL'): unknown
 }
 
 export type Spawn = (file: string, args: readonly string[], options: { shell: false; stdio: 'pipe'; windowsHide: boolean }) => LoginChild
+
+/** Calls `task` after `ms` milliseconds unless the returned function cancels it. */
+export type After = (ms: number, task: () => void) => () => void
+
+const delay: After = (ms, task) => {
+  const timer = setTimeout(task, ms)
+  return () => clearTimeout(timer)
+}
 
 /** A running `cswap login N`. */
 export type CswapLogin = {
@@ -90,6 +112,8 @@ export type CswapLogin = {
 const LOGIN_TIMEOUT_MS = 15 * 60_000
 /** Within the panel's 120 s request, after a `cswap list` of up to 30 s. */
 const LINK_TIMEOUT_MS = 60_000
+/** Time for cswap's SIGINT cleanup before a forced SIGKILL frees the sign-in slot. */
+const STOP_GRACE_MS = 5_000
 const MAX_SLOT = 999_999
 // Claude Code may wrap the link in terminal escapes: control characters end it.
 const URL_PATTERN = /https:\/\/[^\s\p{Cc}]+/gu
@@ -113,51 +137,19 @@ function lastError(stderr: string): string | null {
   return [...stderr.matchAll(/^\s*(Error:.*\S)/gm)].at(-1)?.[1] ?? lines.at(-1) ?? null
 }
 
-/**
- * Starts `cswap login N` without `--browser`, so it prints the sign-in link instead of opening the default
- * browser, which signs in whichever account it holds. A slot outside 1 to 999999 is refused before anything runs.
- */
-export function startCswapLogin(spawn: Spawn, number: number): CswapLogin {
-  if (!Number.isInteger(number) || number < 1 || number > MAX_SLOT) throw new Error(`cswap login ${number} is not an allowed command`)
-  const child = spawn(EXECUTABLE, ['login', String(number)], { shell: false, stdio: 'pipe', windowsHide: true })
-  let stopped: Error | null = null
-  let rejectLink: ((error: Error) => void) | undefined
-  // SIGINT, not the default SIGTERM: cswap then stops Claude Code's sign-in and removes what it stored. Once only: a second SIGINT would interrupt that cleanup.
-  const stop = (reason = 'The sign-in was stopped before it finished'): void => {
-    if (stopped !== null) return
-    stopped = new Error(reason)
-    rejectLink?.(stopped)
-    child.kill('SIGINT')
-  }
-  const timer = setTimeout(stop, LOGIN_TIMEOUT_MS)
-  const linkTimer = setTimeout(() => stop(`cswap login ${number} printed no sign-in link within ${LINK_TIMEOUT_MS / 1000} seconds`), LINK_TIMEOUT_MS)
-  const clearTimers = (): void => {
-    clearTimeout(timer)
-    clearTimeout(linkTimer)
-  }
+/** Buffers stdout and stderr up to MAX_OUTPUT_BYTES each and resolves with the first Claude sign-in link on a complete line. */
+function watchSignInLink(child: LoginChild, number: number, ended: Promise<void>, onFound: () => void) {
   const output = { stdout: '', stderr: '' }
-  const ended = new Promise<void>((resolve, reject) => {
-    child.on('error', (error) => {
-      clearTimers()
-      reject(error.code === 'ENOENT' ? new Error('cswap was not found on PATH') : error)
-    })
-    child.on('close', (code) => {
-      clearTimers()
-      // A stopped sign-in exits 0 too, having stored nothing.
-      if (stopped !== null) reject(stopped)
-      else if (code === 0) resolve()
-      else reject(new Error(lastError(output.stderr) ?? `cswap login ${number} exited with ${String(code)}`))
-    })
-  })
+  let fail: ((error: Error) => void) | undefined
   const link = new Promise<string>((resolve, reject) => {
-    rejectLink = reject
+    fail = reject
     for (const stream of ['stdout', 'stderr'] as const) {
       child[stream].setEncoding('utf8')
       child[stream].on('data', (chunk) => {
         output[stream] = (output[stream] + chunk).slice(-MAX_OUTPUT_BYTES)
         const found = signInLink(output[stream])
         if (found === null) return
-        clearTimeout(linkTimer)
+        onFound()
         resolve(found)
       })
     }
@@ -165,7 +157,67 @@ export function startCswapLogin(spawn: Spawn, number: number): CswapLogin {
   })
   // A sign-in stopped before anyone asked for its link leaves no one to hear that it failed.
   link.catch(() => {})
+  return { link, fail: (error: Error) => fail?.(error), stderr: () => output.stderr }
+}
+
+function exitFailure(number: number, code: number | null, stderr: string): Error {
+  return new Error(lastError(stderr) ?? `cswap login ${number} exited with ${String(code)}`)
+}
+
+/**
+ * Starts `cswap login N` without `--browser`, so it prints the sign-in link instead of opening the default
+ * browser, which signs in whichever account it holds. A slot outside 1 to 999999 is refused before anything runs.
+ */
+export function startCswapLogin(spawn: Spawn, number: number, after: After = delay): CswapLogin {
+  if (!Number.isInteger(number) || number < 1 || number > MAX_SLOT) throw new Error(`cswap login ${number} is not an allowed command`)
+  const child = spawn(EXECUTABLE, ['login', String(number)], { shell: false, stdio: 'pipe', windowsHide: true })
+  let closed = false
+  let stopped: Error | null = null
+  let rejectEnded: ((error: Error) => void) | undefined
+  let cancelKill: (() => void) | undefined
+  const onExit = (): void => {
+    closed = true
+    cancelLogin()
+    cancelLink()
+    cancelKill?.()
+  }
+  const ended = new Promise<void>((resolve, reject) => {
+    rejectEnded = reject
+    child.on('error', (error) => {
+      onExit()
+      reject(error.code === 'ENOENT' ? new Error('cswap was not found on PATH') : error)
+    })
+    child.on('close', (code) => {
+      onExit()
+      // A stopped sign-in exits 0 too, having stored nothing.
+      if (stopped !== null) reject(stopped)
+      else if (code === 0) resolve()
+      else reject(exitFailure(number, code, watched.stderr()))
+    })
+  })
+  const watched = watchSignInLink(child, number, ended, () => cancelLink())
+  // SIGINT, not the default SIGTERM: cswap then stops Claude Code's sign-in and removes what it stored.
+  // Once only: a second SIGINT would interrupt that cleanup. After the grace period, SIGKILL forces it down
+  // and rejects `ended` so a stuck process or an orphaned subprocess holding stdio open cannot hold the slot.
+  const stop = (reason = 'The sign-in was stopped before it finished'): void => {
+    if (closed || stopped !== null) return
+    const failure = new Error(reason)
+    stopped = failure
+    cancelLogin()
+    cancelLink()
+    watched.fail(failure)
+    child.kill('SIGINT')
+    if (!closed) {
+      cancelKill = after(STOP_GRACE_MS, () => {
+        closed = true
+        child.kill('SIGKILL')
+        rejectEnded?.(failure)
+      })
+    }
+  }
+  const cancelLogin = after(LOGIN_TIMEOUT_MS, () => stop())
+  const cancelLink = after(LINK_TIMEOUT_MS, () => stop(`cswap login ${number} printed no sign-in link within ${LINK_TIMEOUT_MS / 1000} seconds`))
   // A code typed as the process exits fails to write; the end reports why.
   child.stdin.on('error', () => {})
-  return { link, ended, send: (code) => void child.stdin.write(`${code}\n`), stop: () => stop() }
+  return { link: watched.link, ended, send: (code) => void child.stdin.write(`${code}\n`), stop: () => stop() }
 }
