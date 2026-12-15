@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.2](https://github.com/CedarLoom/orca-cswap/compare/v0.5.1...v0.5.2) (2026-12-15)
+
+
+### Documentation
+
+* **agents:** import AGENTS.md from CLAUDE.md ([#84](https://github.com/CedarLoom/orca-cswap/issues/84)) ([5ce4a07](https://github.com/CedarLoom/orca-cswap/commit/5ce4a07554aa729a1cbe0aefece6cee795587878))
+
 ## [0.5.1](https://github.com/CedarLoom/orca-cswap/compare/v0.5.0...v0.5.1) (2026-12-15)
 
 
