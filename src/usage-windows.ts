@@ -80,7 +80,7 @@ export function resetText(usage: UsageWindow): string {
 }
 
 /** A weekday and time in `locale` and the local time zone, such as `Wed 09:00`; `-` when unreadable. */
-export function formatTime(iso: string, locale: string | undefined): string {
+function formatTime(iso: string, locale: string | undefined): string {
   const at = Date.parse(iso)
   if (Number.isNaN(at)) return '-'
   return new Intl.DateTimeFormat(locale, { weekday: 'short', hour: '2-digit', minute: '2-digit' }).format(at)

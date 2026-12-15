@@ -1,6 +1,7 @@
-// Reads the schema-v1 JSON of `cswap status --json` and `cswap list --json`. A broken envelope or
-// account row throws, so callers show an error instead of stale data; a missing or unknown field of
-// a usage window, the plan or the login expiry reads as unknown.
+// Reads the schema-v1 JSON of `cswap status --json`, `cswap list --json`, `cswap config list --json`
+// and `cswap switch --json`. A broken envelope or payload throws, so callers show an error instead of
+// stale data; a missing or unknown field of a usage window, the plan, the login expiry or a setting
+// reads as unknown.
 
 /** cswap bumps `schemaVersion` only on a breaking change to a payload. */
 const SCHEMA_VERSION = 1
