@@ -485,9 +485,9 @@ function GlobalLimits({ current }: { current: AccountsAnswer & { ok: true } }) {
   )
 }
 
-/** `3% of 80%`: a window's usage beside its line. */
+/** `3/80%`: a window's usage beside its line. */
 function usageOf(pct: number | null, line: number): string {
-  return `${percentText(pct)} of ${percentText(line)}`
+  return `${pct === null ? '-' : Math.round(pct)}/${percentText(line)}`
 }
 
 function AccountLimits({ current }: { current: AccountsAnswer & { ok: true } }) {
@@ -495,19 +495,19 @@ function AccountLimits({ current }: { current: AccountsAnswer & { ok: true } }) 
   const account = current.accounts.find((candidate) => keyOf(candidate) === chosen) ?? current.accounts.find((candidate) => candidate.active) ?? current.accounts[0]
   const rows = current.accounts.map((each) => {
     const lines = linesOf(each.threshold, current.config)
-    const cells = { account: `#${each.number} ${each.name}`, fiveHour: usageOf(each.fiveHour.pct, lines.fiveHour), week: usageOf(each.sevenDay.pct, lines.weekly), limit: each.threshold === null ? 'Uses global' : `Own ${percentText(each.threshold)}` }
+    const cells = { account: `#${each.number} ${each.name}`, fiveHour: usageOf(each.fiveHour.pct, lines.fiveHour), week: usageOf(each.sevenDay.pct, lines.weekly), limit: each.threshold === null ? 'Global' : 'Own' }
     return { key: keyOf(each), cells }
   })
   return (
-    <Card title="Account limits" description="An account's own limit replaces the global 5-hour limit for it alone. Select an account to change it.">
+    <Card title="Account limits" description="Usage and limit per window. An account's own limit replaces the global 5-hour limit for it alone. Select an account to change it.">
       <Stack gap="sm">
         <Table
           label="Account limits"
           columns={[
-            { key: 'account', label: 'Account', minWidth: 'sm' },
-            { key: 'fiveHour', label: '5 hours', width: 'sm' },
-            { key: 'week', label: 'Week', width: 'sm', hideBelow: 'sm' },
-            { key: 'limit', label: 'Limit', width: 'sm' }
+            { key: 'account', label: 'Account', minWidth: 'xs' },
+            { key: 'fiveHour', label: '5h', width: 'xs' },
+            { key: 'week', label: 'Week', width: 'xs' },
+            { key: 'limit', label: 'Limit', width: 'xs' }
           ]}
           rows={rows}
           selectionMode="single"

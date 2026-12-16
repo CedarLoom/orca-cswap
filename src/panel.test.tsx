@@ -277,9 +277,9 @@ void test('sets a global limit and the selected account own limit, refuses a val
   const view = await mount(panel, { host })
   await view.select({ type: 'Tabs' }, 'limits')
   assert.deepEqual(view.find({ type: 'Table' })?.props['rows'], [
-    { key: 'personal@example.com:', cells: { account: '#1 personal@example.com', fiveHour: '- of 90%', week: '- of 90%', limit: 'Uses global' } },
-    { key: `work@example.com:${WORK_REF.organizationUuid}`, cells: { account: '#2 work', fiveHour: '42% of 70%', week: '61% of 70%', limit: 'Own 70%' } },
-    { key: 'lab@example.com:', cells: { account: '#3 lab', fiveHour: '12% of 90%', week: '- of 90%', limit: 'Uses global' } }
+    { key: 'personal@example.com:', cells: { account: '#1 personal@example.com', fiveHour: '-/90%', week: '-/90%', limit: 'Global' } },
+    { key: `work@example.com:${WORK_REF.organizationUuid}`, cells: { account: '#2 work', fiveHour: '42/70%', week: '61/70%', limit: 'Own' } },
+    { key: 'lab@example.com:', cells: { account: '#3 lab', fiveHour: '12/90%', week: '-/90%', limit: 'Global' } }
   ])
 
   await view.type({ label: '5-hour limit (%)' }, '101', { replace: true })
