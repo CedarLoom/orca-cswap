@@ -182,6 +182,9 @@ export type AutoSwitchConfig = {
   models: string[]
 }
 
+/** cswap's two global switch lines, as `cswap config set` names them after `autoswitch.`. */
+export type LimitKey = keyof Pick<AutoSwitchConfig, 'threshold' | 'weeklyThreshold'>
+
 /** Reads the auto-switch lines from `cswap config list --json`. */
 export function parseConfig(text: string): AutoSwitchConfig {
   const settings = readPayload(text)['settings']

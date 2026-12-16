@@ -1,8 +1,10 @@
 // The only commands the plugin runs, without a shell: the queries `cswap status --json`, `cswap list --json`
 // and `cswap config list --json`, for the panel's on/off toggle `cswap switch --json` (a rotation, which
 // skips accounts that are off), `cswap enable N` and `cswap disable N`, for its Use account button
-// `cswap switch N --json`, and for its sign-in button `cswap login N`, which runs until the sign-in ends.
+// `cswap switch N --json`, for its limits `cswap config set autoswitch.threshold|weeklyThreshold PCT` and
+// `cswap threshold N PCT|--unset`, and for its sign-in button `cswap login N`, which runs until the sign-in ends.
 import type { ExecFileException } from 'node:child_process'
+import type { LimitKey } from './cswap-json'
 
 /** The one call shape of `execFile` from node:child_process the runner makes; tests pass a fake. */
 export type ExecFile = (
@@ -12,7 +14,14 @@ export type ExecFile = (
   callback: (error: ExecFileException | null, stdout: string, stderr: string) => void
 ) => unknown
 
-export type CswapQuery = 'status' | 'list' | 'config' | 'switch' | `${'enable' | 'disable' | 'switch'} ${number}`
+export type CswapQuery =
+  | 'status'
+  | 'list'
+  | 'config'
+  | 'switch'
+  | `${'enable' | 'disable' | 'switch'} ${number}`
+  | `config set autoswitch.${LimitKey} ${number}`
+  | `threshold ${number} ${number | '--unset'}`
 
 /** Runs one cswap command and resolves with its stdout. */
 export type RunCswap = (query: CswapQuery) => Promise<string>
@@ -24,10 +33,16 @@ const MAX_OUTPUT_BYTES = 1024 * 1024
 const TOGGLE = /^(enable|disable) ([1-9]\d{0,5})$/
 /** `switch N`, N a slot number: never an e-mail, an alias or an option such as `--force`. */
 const SWITCH_TO = /^switch ([1-9]\d{0,5})$/
+/** A percent from 0 to 100 with at most one decimal; cswap checks its own narrower range. */
+const PCT = String.raw`(?:100|\d{1,2}(?:\.\d)?)`
+/** `config set autoswitch.threshold PCT` or `config set autoswitch.weeklyThreshold PCT`: no other setting. */
+const SET_LIMIT = new RegExp(`^config set autoswitch\\.(?:threshold|weeklyThreshold) ${PCT}$`)
+/** `threshold N PCT` or `threshold N --unset`, N a slot number. */
+const ACCOUNT_LIMIT = new RegExp(`^threshold [1-9]\\d{0,5} (?:${PCT}|--unset)$`)
 
 /** The argument list for `query`; any other value is refused, so nothing can reach another command. */
 function argumentsFor(query: string): readonly string[] {
-  if (TOGGLE.test(query)) return query.split(' ')
+  if (TOGGLE.test(query) || SET_LIMIT.test(query) || ACCOUNT_LIMIT.test(query)) return query.split(' ')
   if (SWITCH_TO.test(query)) return [...query.split(' '), '--json']
   switch (query) {
     case 'status':
@@ -69,7 +84,7 @@ export function createCswapRunner(execFile: ExecFile): (query: string) => Promis
           const killed = error === null ? null : killedCause(query, error)
           if (killed !== null) reject(new Error(killed))
           // With --json, cswap prints its error envelope on stdout and exits non-zero: the parser reads it.
-          // enable and disable have no --json: a non-zero exit fails them even after output.
+          // enable, disable, config set and threshold have no --json: a non-zero exit fails them even after output.
           else if (stdout.trim() !== '' && (error === null || (args.at(-1) === '--json' && typeof error.code === 'number'))) resolve(stdout)
           else reject(commandError(query, error, stderr))
         }

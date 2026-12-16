@@ -2,7 +2,7 @@
 
 This plugin for [Orca](https://github.com/stablyai/orca), an app for running coding agents, shows which Claude account you are using and how close it is to its usage limits. It is for people who switch between several Claude accounts with [claude-swap](https://github.com/realiti4/claude-swap), the `cswap` command.
 
-It reads, except for one switch per account that turns the account on or off in cswap, a **Use account** button that switches Claude Code to that account, and a button that runs `cswap login N` for an account whose sign-in has expired; turning off the active account first switches Claude Code to the next account that is on. It changes no other cswap setting. Its readings use none of your Claude usage, unless you turned on cswap's usage probe (see [What the plugin runs](#what-the-plugin-runs)).
+It reads, except for one switch per account that turns the account on or off in cswap, a **Use account** button that switches Claude Code to that account, a button that runs `cswap login N` for an account whose sign-in has expired, and a **Limits** tab that sets cswap's switch lines; turning off the active account first switches Claude Code to the next account that is on. It changes no other cswap setting. Its readings use none of your Claude usage, unless you turned on cswap's usage probe (see [What the plugin runs](#what-the-plugin-runs)).
 
 ![The orca-cswap panel in Orca: three Claude accounts with their plans (Max 5x, Team) and a usage gauge for the 5-hour, weekly and Fable windows, one account highlighted amber near its weekly limit and the active one marked](docs/images/cswap-panel-wide.png)
 
@@ -28,7 +28,7 @@ Claude limits how much each account may use in a window of time: one window of 5
 | Place | What it shows |
 | --- | --- |
 | Status bar, at the bottom of Orca | The active account and the percent used per window, such as `work: 5h 40%, Week 12%`. The account shows by its cswap alias, else its e-mail address. It updates once a minute. Hover for each window's reset time. For a weekly window, it also tells whether the usage lasts until then at the current rate. Click it to show or hide Orca's right sidebar, where the panel is. |
-| Panel | One card per account in cswap: its plan, a bar per window with the time to reset, the active account marked, a switch that turns the account on or off, a **Use account** button on an account Claude Code can switch to, and a **Sign in again** button on an account that needs a new sign-in. An open panel updates once a minute, with the status bar; press Refresh to read again at once. |
+| Panel | One card per account in cswap: its plan, a bar per window with the time to reset, the active account marked, a switch that turns the account on or off, a **Use account** button on an account Claude Code can switch to, and a **Sign in again** button on an account that needs a new sign-in. An open panel updates once a minute, with the status bar; press Refresh to read again at once. Its **Limits** tab sets the switch lines (see [Setting limits](#setting-limits)). |
 | Notifications | A desktop notification when auto-switch did not switch: the active account is still in use 5 points past cswap's switch line for a window. With the plugin setting **5-hour usage alert (%)** set, the 5-hour window alerts at that level instead, as a plain usage alert. Also one when an account needs a new sign-in. |
 
 ## Colors and alerts
@@ -67,9 +67,18 @@ Each card has a switch, `#N on`. An account you turn off keeps its sign-in and s
 
 The switch is cswap's own flag: turning an account off runs `cswap disable N`, turning it on runs `cswap enable N`. `cswap switch N` still reaches an account that is off. When you turn off the active account, the plugin first runs `cswap switch`, which moves to the next account that is on, and turns it off only after that switch. The plugin refuses to turn off the last account that is on.
 
+## Setting limits
+
+The panel's **Limits** tab sets the lines at which cswap's auto-switch moves away from an account:
+
+- **Global limits**: the 5-hour limit (`autoswitch.threshold`) and the weekly limit (`autoswitch.weeklyThreshold`), which also covers the model groups.
+- **Account limits**: a table of every account with its 5-hour and weekly usage beside its line, and whether it has its own limit or uses the global one. Select an account to give it its own 5-hour limit, for example a lower one for an account you share, or press **Use global limit** to remove it.
+
+cswap has no weekly limit per account: an account's own limit replaces the global 5-hour limit, and covers its weekly windows too only while no global weekly limit is set. The panel takes a percent from 0 to 100 with at most one decimal; cswap then checks its own range (40 to 99.9, and 50 to 99.9 for the weekly limit) and the panel shows its error.
+
 ## What the plugin runs
 
-Only `cswap status --json`, `cswap list --json` and `cswap config list --json`, without a shell. When you use an account's switch, also `cswap enable N` or `cswap disable N`, and before turning off the active account `cswap switch --json`. When you press **Use account**, also `cswap switch N --json`. When you press **Sign in again**, also `cswap login N`, which runs until the sign-in ends. If `cswap status` or `cswap list` changes its output format (anything other than its `schemaVersion` 1), the plugin shows an error instead of old numbers. If only `cswap config list` does, the plugin still shows usage, with the switch lines it read last or, before any, the defaults above.
+Only `cswap status --json`, `cswap list --json` and `cswap config list --json`, without a shell. When you use an account's switch, also `cswap enable N` or `cswap disable N`, and before turning off the active account `cswap switch --json`. When you press **Use account**, also `cswap switch N --json`. When you press **Sign in again**, also `cswap login N`, which runs until the sign-in ends. When you save a limit, also `cswap config set autoswitch.threshold PCT` or `cswap config set autoswitch.weeklyThreshold PCT`, and `cswap threshold N PCT` or `cswap threshold N --unset` for an account. If `cswap status` or `cswap list` changes its output format (anything other than its `schemaVersion` 1), the plugin shows an error instead of old numbers. If only `cswap config list` does, the plugin still shows usage, with the switch lines it read last or, before any, the defaults above.
 
 When cswap's stored usage reading is out of date, `cswap status` and `cswap list` may ask Anthropic's usage API for a fresh one. They can also keep the stored one, for example while cswap waits to retry a failed request. The request to the usage API runs no model. There is one exception: if you turned on cswap's setting `usage.headerProbe`, cswap reads a setup-token account's usage from a 1-token model request instead. With `usage.fableProbe` also on, it sends a second one to Fable. These requests count against that account's usage.
 

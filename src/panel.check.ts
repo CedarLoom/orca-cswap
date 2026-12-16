@@ -33,6 +33,18 @@ export default defineCheck({
       })
     }
   },
+  limits: {
+    persisted: { plugin: { view: 'limits' } },
+    requests: {
+      'cswap.accounts': () => ({
+        ok: true,
+        accounts: parseList(LIST.replace('"alias": "work",', '"alias": "work", "threshold": 70,'), NOW),
+        threshold: 75,
+        config: { threshold: 95, weeklyThreshold: 95, models: [] },
+        fetchedAt: NOW
+      })
+    }
+  },
   empty: {
     requests: { 'cswap.accounts': () => ({ ok: true, accounts: [], threshold: 95, config: DEFAULT_CONFIG, fetchedAt: NOW }) }
   },

@@ -1,12 +1,13 @@
 // The plugin's worker: Orca keeps it running while the plugin is enabled, because it has a status
 // bar item. It polls `cswap status --json`, `cswap list --json` and `cswap config list --json` for the
 // status bar and the alerts and posts each list to open panels, answers the panel's account list,
-// switches an account on or off or to the active one, and runs `cswap login N` for the panel's sign-in button.
+// switches an account on or off or to the active one, sets cswap's global and per-account switch lines,
+// and runs `cswap login N` for the panel's sign-in button.
 import { execFile, spawn } from 'node:child_process'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { createCswapRunner, startCswapLogin, type CswapLogin, type RunCswap } from './cswap-command'
 import { parseConfig, parseList, parseStatus, parseSwitch, type Account, type ActiveAccount, type AutoSwitchConfig } from './cswap-json'
-import type { AccountRef, AccountsAnswer, LoginAnswer, LoginCodeInput, Outcome, SetOnInput } from './protocol'
+import { isLimit, type AccountLimitInput, type AccountRef, type AccountsAnswer, type LimitInput, type LoginAnswer, type LoginCodeInput, type Outcome, type SetOnInput } from './protocol'
 import { alertThresholds, nextAlert, type AlertThresholds } from './usage-alert'
 import { highestTone, isWatched, linesOf, paceText, percentText, resetText, windowsOf, type NamedWindow, type SwitchLines, type UsageTone } from './usage-windows'
 
@@ -254,6 +255,16 @@ function isSetOnInput(input: unknown): input is SetOnInput {
   return isAccountRef(input) && 'on' in input && typeof input.on === 'boolean'
 }
 
+function isLimitInput(input: unknown): input is LimitInput {
+  if (typeof input !== 'object' || input === null) return false
+  const { key, pct } = input as Partial<Record<keyof LimitInput, unknown>>
+  return (key === 'threshold' || key === 'weeklyThreshold') && isLimit(pct)
+}
+
+function isAccountLimitInput(input: unknown): input is AccountLimitInput {
+  return isAccountRef(input) && 'pct' in input && (input.pct === null || isLimit(input.pct))
+}
+
 /** One sign-in code: what the sign-in page shows, without spaces or control characters, which would end the line early. */
 function isLoginCode(input: unknown): input is LoginCodeInput {
   if (typeof input !== 'object' || input === null) return false
@@ -332,8 +343,22 @@ async function use(deps: WorkerDeps, ref: AccountRef): Promise<void> {
   if (active.kind !== 'managed' || !sameAccount(active.account, account)) throw new Error(`cswap did not switch to ${account.name}`)
 }
 
+/** Sets a global switch line; cswap refuses a value outside its range. */
+async function setLimit(run: RunCswap, input: LimitInput): Promise<void> {
+  await run(`config set autoswitch.${input.key} ${input.pct}`)
+}
+
+/** Sets or removes the account's own switch line; cswap refuses a value outside its range. */
+async function setAccountLimit(deps: WorkerDeps, input: AccountLimitInput): Promise<void> {
+  const account = await listedAccount(deps, input)
+  const said = await deps.run(`threshold ${account.number} ${input.pct ?? '--unset'}`)
+  // cswap names the account it changed: a `cswap move` between the list and the write shows here.
+  // shortcut: two organizations of one e-mail swapped by that move still pass; upgrade once cswap takes an account id that cannot move.
+  if (!said.includes(`Account-${account.number} (${account.email})`)) throw new Error(`cswap may have changed another account than ${account.name}: ${said.trim()}`)
+}
+
 /**
- * Answers the panel's on/off toggles and Use account presses one at a time, so two cannot both pass the
+ * Answers the panel's on/off toggles, Use account presses and limits one at a time, so two cannot both pass the
  * last-account check, and refreshes the status after each.
  */
 function handleChanges(orca: OrcaWorkerApi, deps: WorkerDeps, poll: () => Promise<void>): void {
@@ -357,6 +382,12 @@ function handleChanges(orca: OrcaWorkerApi, deps: WorkerDeps, poll: () => Promis
     isSetOnInput(input) ? change(() => setOn(deps, input)) : { ok: false, error: 'Not an account to switch on or off' }
   )
   orca.panels.handle('cswap.use', async (input: unknown) => (isAccountRef(input) ? change(() => use(deps, input)) : { ok: false, error: 'Not an account to use' }))
+  orca.panels.handle('cswap.setLimit', async (input: unknown) =>
+    isLimitInput(input) ? change(() => setLimit(deps.run, input)) : { ok: false, error: 'Not a limit from 0 to 100' }
+  )
+  orca.panels.handle('cswap.setAccountLimit', async (input: unknown) =>
+    isAccountLimitInput(input) ? change(() => setAccountLimit(deps, input)) : { ok: false, error: 'Not an account limit from 0 to 100' }
+  )
 }
 
 /** `cancelled`: the panel's Cancel stopped it, and it ends once cswap has cleaned up. */

@@ -1,6 +1,7 @@
 // Shows the accounts `cswap list --json` reports, one card each with a gauge per usage window, a
 // switch that turns the account on or off, a Use account button that makes it the active one, and a
-// sign-in button where cswap needs a new sign-in. The worker's polls keep it current while it is open.
+// sign-in button where cswap needs a new sign-in; its Limits tab sets cswap's global switch lines and
+// each account's own. The worker's polls keep it current while it is open.
 // Orca compiles the JSX when the panel loads.
 import {
   atom,
@@ -8,9 +9,11 @@ import {
   Box,
   Button,
   Callout,
+  Card,
   Code,
   EmptyState,
   env,
+  Field,
   Grid,
   Heading,
   IconButton,
@@ -25,14 +28,17 @@ import {
   Spinner,
   Stack,
   Switch,
+  Tab,
+  Table,
+  Tabs,
   Text,
   update,
   type IconName,
   type PanelContext,
   type Tone
 } from 'orca'
-import type { Account } from './cswap-json'
-import type { AccountRef, AccountsAnswer, Outcome } from './protocol'
+import type { Account, AutoSwitchConfig, LimitKey } from './cswap-json'
+import { isLimit, type AccountRef, type AccountsAnswer, type Outcome } from './protocol'
 import {
   highestTone,
   linesOf,
@@ -77,26 +83,29 @@ function showPosted(next: AccountsAnswer): void {
 
 /** True while a toggle or a switch to another account runs: every switch and Use account button waits for it. */
 const changing = atom(false)
-/** The last change's refusal or error, by account e-mail and organization, so the reload after it keeps it. */
+/** The last change's refusal or error, by the account (keyOf) or limit (limitId) it is about, so the reload after it keeps it. */
 const changeError = atom<{ key: string; text: string } | null>(null)
 
 function keyOf(account: Pick<Account, 'email' | 'organizationUuid'>): string {
   return `${account.email}:${account.organizationUuid}`
 }
 
-/** Runs one change of `account` in cswap, then reloads the list. */
-async function change(account: Account, request: () => Promise<Outcome>): Promise<void> {
+/** Runs one change in cswap, whose error shows under `key`, then reloads the list; true when cswap took it. */
+async function change(key: string, request: () => Promise<Outcome>): Promise<boolean> {
   set(changing, true)
   set(changeError, null)
+  let error: string | null = null
   try {
     const result = await request()
-    if (!result.ok) set(changeError, { key: keyOf(account), text: result.error })
-  } catch (error) {
-    set(changeError, { key: keyOf(account), text: errorText(error) })
+    if (!result.ok) error = result.error
+  } catch (failure) {
+    error = errorText(failure)
   } finally {
     set(changing, false)
   }
+  if (error !== null) set(changeError, { key, text: error })
   await load()
+  return error === null
 }
 
 function refOf({ number, email, organizationUuid }: Account): AccountRef {
@@ -107,11 +116,11 @@ function refOf({ number, email, organizationUuid }: Account): AccountRef {
 const CHANGE_TIMEOUT = { timeoutMs: 120_000 }
 
 async function setOn(account: Account, on: boolean): Promise<void> {
-  await change(account, () => plugin.request('cswap.setOn', { ...refOf(account), on }, CHANGE_TIMEOUT))
+  await change(keyOf(account), () => plugin.request('cswap.setOn', { ...refOf(account), on }, CHANGE_TIMEOUT))
 }
 
 async function use(account: Account): Promise<void> {
-  await change(account, () => plugin.request('cswap.use', refOf(account), CHANGE_TIMEOUT))
+  await change(keyOf(account), () => plugin.request('cswap.use', refOf(account), CHANGE_TIMEOUT))
 }
 
 /** The Refresh button: a fresh list, without the last change's error. */
@@ -403,6 +412,150 @@ function Body({ current }: { current: AccountsAnswer | null }) {
   return current.accounts.map((account) => <AccountCard key={String(account.number)} account={account} lines={linesOf(account.threshold, current.config)} />)
 }
 
+/** The tab on show, `accounts` or `limits`; the panel reopens on it. */
+const view = atom('view', 'accounts', { persist: 'plugin' })
+
+/** What was typed into each limit field, by limitId, until cswap takes it. */
+const typedLimits = atom<Record<string, string>>({})
+/** The account whose own limit the Limits tab edits, by keyOf; null for the active one. */
+const limitAccount = atom<string | null>(null)
+
+/** The field of a global line, or of an account's own. */
+function limitId(of: string): string {
+  return `limit:${of}`
+}
+
+/** The typed text as a limit, or null when it is none. */
+function limitOf(text: string): number | null {
+  const pct = text.trim() === '' ? Number.NaN : Number(text)
+  return isLimit(pct) ? pct : null
+}
+
+/** `draft`: the field's text when sent; a text typed during the save stays. */
+async function saveLimit(id: string, draft: string | undefined, request: () => Promise<Outcome>): Promise<void> {
+  if (await change(id, request)) update(typedLimits, ({ [id]: now, ...rest }) => (now === undefined || now === draft ? rest : { ...rest, [id]: now }))
+}
+
+/** A limit field with its Save button; `current`: cswap's value, null when unset. */
+function LimitField({ id, label, description, current, save }: { id: string; label: string; description: string; current: number | null; save: (pct: number) => Promise<Outcome> }) {
+  const typed = read(typedLimits)[id]
+  const error = read(changeError)
+  const text = typed ?? (current === null ? '' : String(current))
+  const pct = limitOf(text)
+  const invalid = typed !== undefined && pct === null
+  let message = error?.key === id ? error.text : null
+  if (invalid) message = 'Enter a percent from 0 to 100'
+  const busy = read(changing)
+  const submit = (): void => {
+    if (!busy && pct !== null && pct !== current) void saveLimit(id, typed, () => save(pct))
+  }
+  return (
+    <Field label={label} description={description} {...(message === null ? {} : { error: message })}>
+      <Row gap="sm" align="center">
+        <Box grow minWidth={0}>
+          <Input label={label} labelHidden value={text} invalid={invalid} placeholder="Not set" onChange={(value) => update(typedLimits, (all) => ({ ...all, [id]: value }))} onSubmit={submit} />
+        </Box>
+        <Button size="sm" variant="solid" icon="check" disabled={busy || pct === null || pct === current} onPress={submit}>
+          Save
+        </Button>
+      </Row>
+    </Field>
+  )
+}
+
+/** Saves a global line in cswap. */
+function setLimit(key: LimitKey): (pct: number) => Promise<Outcome> {
+  return (pct) => plugin.request('cswap.setLimit', { key, pct }, CHANGE_TIMEOUT)
+}
+
+function GlobalLimits({ current }: { current: AccountsAnswer & { ok: true } }) {
+  const { config } = current
+  if (config === null) return <Callout tone="warning" title="cswap's settings could not be read" />
+  return (
+    <Card title="Global limits" description="cswap switches away from the active account once a window reaches its limit.">
+      <Stack gap="sm">
+        <LimitField id={limitId('threshold')} label="5-hour limit (%)" description="Every account without its own limit. cswap takes 40 to 99.9." current={config.threshold} save={setLimit('threshold')} />
+        <LimitField
+          id={limitId('weeklyThreshold')}
+          label="Weekly limit (%)"
+          description="The weekly and model windows of every account; unset, they follow the 5-hour limit. cswap takes 50 to 99.9."
+          current={config.weeklyThreshold}
+          save={setLimit('weeklyThreshold')}
+        />
+      </Stack>
+    </Card>
+  )
+}
+
+/** `3/80%`: a window's usage beside its line. */
+function usageOf(pct: number | null, line: number): string {
+  return `${pct === null ? '-' : Math.round(pct)}/${line}%`
+}
+
+function AccountLimits({ current }: { current: AccountsAnswer & { ok: true } }) {
+  const chosen = read(limitAccount)
+  const account = current.accounts.find((candidate) => keyOf(candidate) === chosen) ?? current.accounts.find((candidate) => candidate.active) ?? current.accounts[0]
+  const rows = current.accounts.map((each) => {
+    const lines = linesOf(each.threshold, current.config)
+    const cells = { account: `#${each.number} ${each.name}`, fiveHour: usageOf(each.fiveHour.pct, lines.fiveHour), week: usageOf(each.sevenDay.pct, lines.weekly), limit: each.threshold === null ? 'Global' : 'Own' }
+    return { key: keyOf(each), cells }
+  })
+  return (
+    <Card title="Account limits" description="Usage and limit per window. An account's own limit replaces the global 5-hour limit for it alone. Select an account to change it.">
+      <Stack gap="sm">
+        <Table
+          label="Account limits"
+          columns={[
+            { key: 'account', label: 'Account', minWidth: 'xs' },
+            { key: 'fiveHour', label: '5h', width: 'xs' },
+            { key: 'week', label: 'Week', width: 'xs' },
+            { key: 'limit', label: 'Limit', width: 'xs' }
+          ]}
+          rows={rows}
+          selectionMode="single"
+          selected={account === undefined ? [] : [keyOf(account)]}
+          emptyText="cswap manages no Claude accounts yet."
+          onSelectionChange={({ keys }) => set(limitAccount, keys[0] ?? null)}
+        />
+        {account === undefined ? null : <AccountLimit account={account} config={current.config} />}
+      </Stack>
+    </Card>
+  )
+}
+
+/** The selected account's own limit and its reset to the global one. */
+/** What an account's own limit covers besides 5 hours: cswap's per-account threshold covers the weekly windows only while no global weekly line is set. */
+function coverage(config: AutoSwitchConfig | null): string {
+  if (config === null) return "cswap's settings could not be read, so whether its weekly windows follow it is unknown."
+  return config.weeklyThreshold === null ? 'Its weekly windows follow it too.' : 'Its weekly limit stays the global one.'
+}
+
+function AccountLimit({ account, config }: { account: Account; config: AutoSwitchConfig | null }) {
+  const id = limitId(keyOf(account))
+  const save = (pct: number | null) => plugin.request('cswap.setAccountLimit', { ...refOf(account), pct }, CHANGE_TIMEOUT)
+  const draft = read(typedLimits)[id]
+  return (
+    <Stack gap="xs">
+      <LimitField id={id} label={`Own 5-hour limit of #${account.number} (%)`} description={`${coverage(config)} Use global limit removes it. cswap takes 40 to 99.9.`} current={account.threshold} save={save} />
+      <Row>
+        <Button size="sm" variant="ghost" icon="refresh" disabled={read(changing) || account.threshold === null} onPress={() => void saveLimit(id, draft, () => save(null))}>
+          Use global limit
+        </Button>
+      </Row>
+    </Stack>
+  )
+}
+
+function Limits({ current }: { current: AccountsAnswer | null }) {
+  if (current === null || !current.ok) return <Body current={current} />
+  return (
+    <Stack gap="md">
+      <GlobalLimits current={current} />
+      <AccountLimits current={current} />
+    </Stack>
+  )
+}
+
 function Subtitle({ current }: { current: AccountsAnswer | null }) {
   if (current === null || !current.ok) return null
   return (
@@ -423,7 +576,14 @@ export default function Panel() {
         </Box>
         <IconButton icon="refresh" label="Refresh usage" variant="ghost" disabled={read(changing)} onPress={refresh} />
       </Row>
-      <Body current={current} />
+      <Tabs label="cswap views" value={read(view)} onChange={(tab) => set(view, tab)}>
+        <Tab value="accounts" label="Accounts" icon="gauge">
+          <Body current={current} />
+        </Tab>
+        <Tab value="limits" label="Limits" icon="flag">
+          <Limits current={current} />
+        </Tab>
+      </Tabs>
     </Stack>
   )
 }

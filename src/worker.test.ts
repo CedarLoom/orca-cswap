@@ -12,7 +12,8 @@ const NO_ACCOUNTS = '{"schemaVersion": 1, "activeAccountNumber": null, "accounts
 /** cswap's defaults: auto-switch at 90% of 5 hours, and of a week while no weekly line is set. */
 const CONFIG = autoSwitchConfig(90, null)
 
-type Output = { status: string; list: string; config: string; switch?: string }
+/** `threshold`: what `cswap threshold N ...` prints, naming the account it changed. */
+type Output = { status: string; list: string; config: string; switch?: string; threshold?: string }
 
 /**
  * A worker whose cswap answers from `output`; `poll()` runs one timer tick; `writes` records the commands
@@ -29,6 +30,7 @@ async function start(output: Output, usageThreshold: number | null = 80) {
       queries.push(query)
       if (query === 'status' || query === 'list' || query === 'config') return output[query]
       writes.push(query)
+      if (query.startsWith('threshold')) return output.threshold ?? 'Set Account-2 (work@example.com) threshold to 70%.\n'
       return query.startsWith('switch') ? (output.switch ?? '') : `cswap ${query}: done\n`
     },
     every: (_ms, task) => {
@@ -431,6 +433,32 @@ void test('switches an account on with cswap enable alone, and an account alread
   assert.deepEqual(await mounted.request('cswap.setOn', { ...personal, on: false }), { ok: true })
   assert.deepEqual(await mounted.request('cswap.setOn', { ...personal, on: true }), { ok: true })
   assert.deepEqual(writes, ['enable 1'])
+  await mounted.deactivate()
+})
+
+void test('sets the global lines and an account own line through cswap, and refuses a value outside 0 to 100 or an account no longer at that slot', async () => {
+  const { mounted, writes } = await start({ status: statusManaged(42), list: LIST, config: CONFIG })
+  const answers = [
+    await mounted.request('cswap.setLimit', { key: 'threshold', pct: 85 }),
+    await mounted.request('cswap.setLimit', { key: 'weeklyThreshold', pct: 99.9 }),
+    await mounted.request('cswap.setAccountLimit', { ...WORK, pct: 70 }),
+    await mounted.request('cswap.setAccountLimit', { ...WORK, pct: null }),
+    await mounted.request('cswap.setLimit', { key: 'threshold', pct: 101 }),
+    await mounted.request('cswap.setAccountLimit', { ...WORK, pct: 85.25 }),
+    await mounted.request('cswap.setAccountLimit', { ...WORK, email: 'lab@example.com', pct: 70 })
+  ]
+  assert.deepEqual(
+    answers.map((answer) => answer.ok),
+    [true, true, true, true, false, false, false]
+  )
+  assert.deepEqual(writes, ['config set autoswitch.threshold 85', 'config set autoswitch.weeklyThreshold 99.9', 'threshold 2 70', 'threshold 2 --unset'])
+  await mounted.deactivate()
+})
+
+void test('fails an account limit that cswap reports for another account, as after a cswap move', async () => {
+  const { mounted } = await start({ status: statusManaged(42), list: LIST, config: CONFIG, threshold: 'Set Account-2 (lab@example.com) threshold to 70%.\n' })
+  const answer = await mounted.request('cswap.setAccountLimit', { ...WORK, pct: 70 })
+  assert.equal(answer.ok, false)
   await mounted.deactivate()
 })
 
