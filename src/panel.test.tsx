@@ -3,7 +3,7 @@ import { assert, mockHost, mount, test } from 'orca/testing'
 import { LIST, NOW } from './cswap-fixtures'
 import { parseList } from './cswap-json'
 import * as panel from './panel'
-import type { AccountRef, AccountsAnswer, LoginAnswer, SetOnInput } from './protocol'
+import type { AccountLimitInput, AccountRef, AccountsAnswer, LimitInput, LoginAnswer, SetOnInput } from './protocol'
 
 const ACCOUNTS: AccountsAnswer = {
   ok: true,
@@ -256,3 +256,47 @@ void test('sends the typed code with Submit code, and Cancel sign-in stops the s
   assert.deepEqual(view.refusals, [])
   await view.unmount()
 })
+
+void test('sets a global limit and the selected account own limit, refuses a value outside 0 to 100, and resets the account to the global limit', async () => {
+  // Account 2 of LIST, the active one, has its own 5-hour line of 70.
+  const answer: AccountsAnswer = { ...ACCOUNTS, accounts: parseList(LIST.replace('"alias": "work",', '"alias": "work", "threshold": 70,'), NOW) }
+  const sent: (LimitInput | AccountLimitInput)[] = []
+  const host = mockHost({
+    requests: {
+      'cswap.accounts': () => answer,
+      'cswap.setLimit': (input) => {
+        sent.push(input)
+        return { ok: true }
+      },
+      'cswap.setAccountLimit': (input) => {
+        sent.push(input)
+        return input.pct === null ? { ok: true } : { ok: false, error: 'Error: threshold must be between 40 and 99.9, got 30' }
+      }
+    }
+  })
+  const view = await mount(panel, { host })
+  await view.select({ type: 'Tabs' }, 'limits')
+  assert.deepEqual(view.find({ type: 'Table' })?.props['rows'], [
+    { key: 'personal@example.com:', cells: { account: '#1 personal@example.com', fiveHour: '- of 90%', week: '- of 90%', limit: 'Uses global' } },
+    { key: `work@example.com:${WORK_REF.organizationUuid}`, cells: { account: '#2 work', fiveHour: '42% of 70%', week: '61% of 70%', limit: 'Own 70%' } },
+    { key: 'lab@example.com:', cells: { account: '#3 lab', fiveHour: '12% of 90%', week: '- of 90%', limit: 'Uses global' } }
+  ])
+
+  await view.type({ label: '5-hour limit (%)' }, '101', { replace: true })
+  const errorOf = (label: string): unknown => view.find({ type: 'Field', label })?.props['error']
+  assert.equal(errorOf('5-hour limit (%)'), 'Enter a percent from 0 to 100')
+  await view.type({ label: '5-hour limit (%)' }, '85', { replace: true, submit: true })
+  await view.type({ label: 'Own 5-hour limit of #2 (%)' }, '30', { replace: true, submit: true })
+  assert.equal(errorOf('Own 5-hour limit of #2 (%)'), 'Error: threshold must be between 40 and 99.9, got 30')
+  await view.press({ type: 'Button', text: 'Use global limit' })
+  assert.deepEqual(sent, [
+    { key: 'threshold', pct: 85 },
+    { ...WORK_REF, pct: 30 },
+    { ...WORK_REF, pct: null }
+  ])
+  assert.deepEqual(view.errors, [])
+  assert.deepEqual(view.refusals, [])
+  await view.unmount()
+})
+
+const WORK_REF = { number: 2, email: 'work@example.com', organizationUuid: '00000000-0000-4000-8000-000000000002' }

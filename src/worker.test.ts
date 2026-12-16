@@ -434,6 +434,25 @@ void test('switches an account on with cswap enable alone, and an account alread
   await mounted.deactivate()
 })
 
+void test('sets the global lines and an account own line through cswap, and refuses a value outside 0 to 100 or an account no longer at that slot', async () => {
+  const { mounted, writes } = await start({ status: statusManaged(42), list: LIST, config: CONFIG })
+  const answers = [
+    await mounted.request('cswap.setLimit', { key: 'threshold', pct: 85 }),
+    await mounted.request('cswap.setLimit', { key: 'weeklyThreshold', pct: 99.9 }),
+    await mounted.request('cswap.setAccountLimit', { ...WORK, pct: 70 }),
+    await mounted.request('cswap.setAccountLimit', { ...WORK, pct: null }),
+    await mounted.request('cswap.setLimit', { key: 'threshold', pct: 101 }),
+    await mounted.request('cswap.setAccountLimit', { ...WORK, pct: 85.25 }),
+    await mounted.request('cswap.setAccountLimit', { ...WORK, email: 'lab@example.com', pct: 70 })
+  ]
+  assert.deepEqual(
+    answers.map((answer) => answer.ok),
+    [true, true, true, true, false, false, false]
+  )
+  assert.deepEqual(writes, ['config set autoswitch.threshold 85', 'config set autoswitch.weeklyThreshold 99.9', 'threshold 2 70', 'threshold 2 --unset'])
+  await mounted.deactivate()
+})
+
 void test('signs in again with cswap login N, types the code into it while it runs, and posts ok once cswap list reports the account fine', async () => {
   const output = { status: statusManaged(42), list: LIST, config: CONFIG }
   const { mounted, signIn } = await start(output)

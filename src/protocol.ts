@@ -1,5 +1,5 @@
 // The panel <-> worker contract, declared once: src/panel.tsx and src/worker.ts both read it.
-import type { Account, AutoSwitchConfig } from './cswap-json'
+import type { Account, AutoSwitchConfig, LimitKey } from './cswap-json'
 
 /**
  * `threshold`: the active account's 5-hour alert point; `config`: cswap's auto-switch settings, null when
@@ -15,6 +15,17 @@ export type AccountRef = { number: number; email: string; organizationUuid: stri
 
 /** An account to switch on or off. */
 export type SetOnInput = AccountRef & { on: boolean }
+
+/** A limit as the panel sends it: a percent from 0 to 100 with at most one decimal, so it reaches cswap as typed. */
+export function isLimit(value: unknown): value is number {
+  return typeof value === 'number' && value >= 0 && value <= 100 && /^\d+(\.\d)?$/.test(String(value))
+}
+
+/** A global switch line to set: `pct` passes isLimit, and cswap narrows its range further. */
+export type LimitInput = { key: LimitKey; pct: number }
+
+/** An account's own switch line: `pct` as in LimitInput, or null to go back to the global one. */
+export type AccountLimitInput = AccountRef & { pct: number | null }
 
 export type Outcome = { ok: true } | { ok: false; error: string }
 
@@ -32,6 +43,10 @@ declare module 'orca' {
     'cswap.setOn': { input: SetOnInput; output: Outcome }
     /** Makes an account that is on and needs no new sign-in the active one (`cswap switch N`). */
     'cswap.use': { input: AccountRef; output: Outcome }
+    /** Sets a global switch line (`cswap config set autoswitch.threshold|weeklyThreshold PCT`). */
+    'cswap.setLimit': { input: LimitInput; output: Outcome }
+    /** Sets or removes an account's own switch line (`cswap threshold N PCT`, `cswap threshold N --unset`). */
+    'cswap.setAccountLimit': { input: AccountLimitInput; output: Outcome }
     /** Starts `cswap login N` for an account that needs a new sign-in, or answers the one already running for it. */
     'cswap.login': { input: AccountRef; output: LoginAnswer }
     /** Types the code into the running `cswap login`. */
