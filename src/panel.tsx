@@ -481,7 +481,7 @@ function WeeklyLimit({ config }: { config: AutoSwitchConfig }) {
     : "Same as 5-hour: each account's weekly and model windows use its 5-hour limit, its own included. Setting one stops account limits from covering them. cswap takes 50 to 99.9."
   return (
     <Stack gap="xs">
-      <LimitField id={id} label="Weekly limit (%)" description={description} current={config.weeklyThreshold} placeholder={`Same as 5-hour (${percentText(config.threshold)})`} save={setLimit('weeklyThreshold')} />
+      <LimitField id={id} label="Weekly limit (%)" description={description} current={config.weeklyThreshold} placeholder={`Same as 5-hour (${linesOf(null, config).fiveHour}%)`} save={setLimit('weeklyThreshold')} />
       {weeklySet ? (
         <>
           <Callout tone="warning" icon="warning" title="Account limits cover 5 hours only">
@@ -522,7 +522,8 @@ function ModelLimit({ config }: { config: AutoSwitchConfig }) {
         label="Also switch on model limits"
         labelHidden
         options={(['none', ...MODEL_CHOICES] as const).map((value) => ({ value, label: MODEL_LABELS[value] }))}
-        {...(chosen === null ? { placeholder: `Other: ${config.models.join(', ')}` } : { value: chosen })}
+        value={chosen ?? ''}
+        placeholder={`Other: ${config.models.join(', ')}`}
         disabled={read(changing)}
         onChange={save}
       />
@@ -594,7 +595,7 @@ function AccountLimit({ account, config }: { account: Account; config: AutoSwitc
   const draft = read(typedLimits)[id]
   return (
     <Stack gap="xs">
-      <LimitField id={id} label={`Own 5-hour limit of #${account.number} (%)`} description={`${coverage(config)} Use global limit removes it. cswap takes 40 to 99.9.`} current={account.threshold} placeholder={`Global (${percentText(linesOf(null, config).fiveHour)})`} save={save} />
+      <LimitField id={id} label={`Own 5-hour limit of #${account.number} (%)`} description={`${coverage(config)} Use global limit removes it. cswap takes 40 to 99.9.`} current={account.threshold} placeholder={`Global (${linesOf(null, config).fiveHour}%)`} save={save} />
       <Row>
         <Button size="sm" variant="ghost" icon="refresh" disabled={read(changing) || account.threshold === null} onPress={() => void saveLimit(id, draft, () => save(null))}>
           Use global limit

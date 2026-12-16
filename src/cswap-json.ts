@@ -198,7 +198,7 @@ export function parseConfig(text: string): AutoSwitchConfig {
   return {
     threshold: optional(valueOf('autoswitch.threshold'), isPercent),
     weeklyThreshold: optional(valueOf('autoswitch.weeklyThreshold'), isPercent),
-    models: model.split(',').flatMap((name) => (name.trim() === '' ? [] : [name.trim().toLowerCase()]))
+    models: [...new Set(model.split(',').flatMap((name) => (name.trim() === '' ? [] : [name.trim().toLowerCase()])))]
   }
 }
 

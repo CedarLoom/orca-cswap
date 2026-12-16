@@ -300,7 +300,7 @@ void test('sets a global limit and the selected account own limit, refuses a val
 })
 
 void test('sets the model groups cswap also switches on, and puts the weekly limit back to the 5-hour one', async () => {
-  const answer: AccountsAnswer = { ...ACCOUNTS, config: { threshold: 90, weeklyThreshold: 97, models: ['fable'] } }
+  let answer: AccountsAnswer = { ...ACCOUNTS, config: { threshold: 90, weeklyThreshold: 97, models: ['fable'] } }
   const sent: (LimitInput | ModelsInput)[] = []
   const host = mockHost({
     requests: {
@@ -322,6 +322,10 @@ void test('sets the model groups cswap also switches on, and puts the weekly lim
   await view.select({ type: 'Select' }, 'none')
   await view.press({ type: 'Button', text: 'Same as 5-hour' })
   assert.deepEqual(sent, [{ models: 'Fable,Opus' }, { models: null }, { key: 'weeklyThreshold', pct: null }])
+  // A value set in a terminal that no choice covers shows as none of them.
+  answer = { ...answer, config: { threshold: 90, weeklyThreshold: 97, models: ['fable', 'sonnet'] } }
+  await view.press({ label: 'Refresh usage' })
+  assert.equal(view.valueOf({ type: 'Select' }), '')
   assert.deepEqual(view.errors, [])
   assert.deepEqual(view.refusals, [])
   await view.unmount()
