@@ -444,8 +444,9 @@ function LimitField({ id, label, description, current, save }: { id: string; lab
   const invalid = typed !== undefined && pct === null
   let message = error?.key === id ? error.text : null
   if (invalid) message = 'Enter a percent from 0 to 100'
+  const busy = read(changing)
   const submit = (): void => {
-    if (pct !== null && pct !== current) void saveLimit(id, () => save(pct))
+    if (!busy && pct !== null && pct !== current) void saveLimit(id, () => save(pct))
   }
   return (
     <Field label={label} description={description} {...(message === null ? {} : { error: message })}>
@@ -453,7 +454,7 @@ function LimitField({ id, label, description, current, save }: { id: string; lab
         <Box grow minWidth={0}>
           <Input label={label} labelHidden value={text} invalid={invalid} placeholder="Not set" onChange={(value) => update(typedLimits, (all) => ({ ...all, [id]: value }))} onSubmit={submit} />
         </Box>
-        <Button size="sm" variant="solid" icon="check" disabled={read(changing) || pct === null || pct === current} onPress={submit}>
+        <Button size="sm" variant="solid" icon="check" disabled={busy || pct === null || pct === current} onPress={submit}>
           Save
         </Button>
       </Row>
@@ -487,7 +488,7 @@ function GlobalLimits({ current }: { current: AccountsAnswer & { ok: true } }) {
 
 /** `3/80%`: a window's usage beside its line. */
 function usageOf(pct: number | null, line: number): string {
-  return `${pct === null ? '-' : Math.round(pct)}/${percentText(line)}`
+  return `${pct === null ? '-' : Math.round(pct)}/${line}%`
 }
 
 function AccountLimits({ current }: { current: AccountsAnswer & { ok: true } }) {
@@ -529,7 +530,7 @@ function AccountLimit({ account, weeklySet }: { account: Account; weeklySet: boo
   const covers = weeklySet ? 'Its weekly limit stays the global one.' : 'Its weekly windows follow it too.'
   return (
     <Stack gap="xs">
-      <LimitField id={id} label={`Own 5-hour limit of #${account.number} (%)`} description={`${covers} Empty uses the global limit. cswap takes 40 to 99.9.`} current={account.threshold} save={save} />
+      <LimitField id={id} label={`Own 5-hour limit of #${account.number} (%)`} description={`${covers} Use global limit removes it. cswap takes 40 to 99.9.`} current={account.threshold} save={save} />
       <Row>
         <Button size="sm" variant="ghost" icon="refresh" disabled={read(changing) || account.threshold === null} onPress={() => void saveLimit(id, () => save(null))}>
           Use global limit
