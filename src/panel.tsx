@@ -37,7 +37,7 @@ import {
   type PanelContext,
   type Tone
 } from 'orca'
-import type { Account, LimitKey } from './cswap-json'
+import type { Account, AutoSwitchConfig, LimitKey } from './cswap-json'
 import { isLimit, type AccountRef, type AccountsAnswer, type Outcome } from './protocol'
 import {
   highestTone,
@@ -431,8 +431,9 @@ function limitOf(text: string): number | null {
   return isLimit(pct) ? pct : null
 }
 
-async function saveLimit(id: string, request: () => Promise<Outcome>): Promise<void> {
-  if (await change(id, request)) update(typedLimits, ({ [id]: _taken, ...rest }) => rest)
+/** `draft`: the field's text when sent; a text typed during the save stays. */
+async function saveLimit(id: string, draft: string | undefined, request: () => Promise<Outcome>): Promise<void> {
+  if (await change(id, request)) update(typedLimits, ({ [id]: now, ...rest }) => (now === undefined || now === draft ? rest : { ...rest, [id]: now }))
 }
 
 /** A limit field with its Save button; `current`: cswap's value, null when unset. */
@@ -446,7 +447,7 @@ function LimitField({ id, label, description, current, save }: { id: string; lab
   if (invalid) message = 'Enter a percent from 0 to 100'
   const busy = read(changing)
   const submit = (): void => {
-    if (!busy && pct !== null && pct !== current) void saveLimit(id, () => save(pct))
+    if (!busy && pct !== null && pct !== current) void saveLimit(id, typed, () => save(pct))
   }
   return (
     <Field label={label} description={description} {...(message === null ? {} : { error: message })}>
@@ -516,23 +517,28 @@ function AccountLimits({ current }: { current: AccountsAnswer & { ok: true } }) 
           emptyText="cswap manages no Claude accounts yet."
           onSelectionChange={({ keys }) => set(limitAccount, keys[0] ?? null)}
         />
-        {account === undefined ? null : <AccountLimit account={account} weeklySet={current.config?.weeklyThreshold != null} />}
+        {account === undefined ? null : <AccountLimit account={account} config={current.config} />}
       </Stack>
     </Card>
   )
 }
 
 /** The selected account's own limit and its reset to the global one. */
-function AccountLimit({ account, weeklySet }: { account: Account; weeklySet: boolean }) {
+/** What an account's own limit covers besides 5 hours: cswap's per-account threshold covers the weekly windows only while no global weekly line is set. */
+function coverage(config: AutoSwitchConfig | null): string {
+  if (config === null) return "cswap's settings could not be read, so whether its weekly windows follow it is unknown."
+  return config.weeklyThreshold === null ? 'Its weekly windows follow it too.' : 'Its weekly limit stays the global one.'
+}
+
+function AccountLimit({ account, config }: { account: Account; config: AutoSwitchConfig | null }) {
   const id = limitId(keyOf(account))
   const save = (pct: number | null) => plugin.request('cswap.setAccountLimit', { ...refOf(account), pct }, CHANGE_TIMEOUT)
-  // cswap's per-account threshold covers the weekly windows only while no global weekly line is set.
-  const covers = weeklySet ? 'Its weekly limit stays the global one.' : 'Its weekly windows follow it too.'
+  const draft = read(typedLimits)[id]
   return (
     <Stack gap="xs">
-      <LimitField id={id} label={`Own 5-hour limit of #${account.number} (%)`} description={`${covers} Use global limit removes it. cswap takes 40 to 99.9.`} current={account.threshold} save={save} />
+      <LimitField id={id} label={`Own 5-hour limit of #${account.number} (%)`} description={`${coverage(config)} Use global limit removes it. cswap takes 40 to 99.9.`} current={account.threshold} save={save} />
       <Row>
-        <Button size="sm" variant="ghost" icon="refresh" disabled={read(changing) || account.threshold === null} onPress={() => void saveLimit(id, () => save(null))}>
+        <Button size="sm" variant="ghost" icon="refresh" disabled={read(changing) || account.threshold === null} onPress={() => void saveLimit(id, draft, () => save(null))}>
           Use global limit
         </Button>
       </Row>

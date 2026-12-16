@@ -350,8 +350,11 @@ async function setLimit(run: RunCswap, input: LimitInput): Promise<void> {
 
 /** Sets or removes the account's own switch line; cswap refuses a value outside its range. */
 async function setAccountLimit(deps: WorkerDeps, input: AccountLimitInput): Promise<void> {
-  const { number } = await listedAccount(deps, input)
-  await deps.run(`threshold ${number} ${input.pct ?? '--unset'}`)
+  const account = await listedAccount(deps, input)
+  const said = await deps.run(`threshold ${account.number} ${input.pct ?? '--unset'}`)
+  // cswap names the account it changed: a `cswap move` between the list and the write shows here.
+  // shortcut: two organizations of one e-mail swapped by that move still pass; upgrade once cswap takes an account id that cannot move.
+  if (!said.includes(`Account-${account.number} (${account.email})`)) throw new Error(`cswap may have changed another account than ${account.name}: ${said.trim()}`)
 }
 
 /**
