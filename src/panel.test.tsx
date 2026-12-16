@@ -3,7 +3,7 @@ import { assert, mockHost, mount, test } from 'orca/testing'
 import { LIST, NOW } from './cswap-fixtures'
 import { parseList } from './cswap-json'
 import * as panel from './panel'
-import type { AccountLimitInput, AccountRef, AccountsAnswer, LimitInput, LoginAnswer, SetOnInput } from './protocol'
+import type { AccountLimitInput, AccountRef, AccountsAnswer, LimitInput, LoginAnswer, ModelsInput, SetOnInput } from './protocol'
 
 const ACCOUNTS: AccountsAnswer = {
   ok: true,
@@ -294,6 +294,38 @@ void test('sets a global limit and the selected account own limit, refuses a val
     { ...WORK_REF, pct: 30 },
     { ...WORK_REF, pct: null }
   ])
+  assert.deepEqual(view.errors, [])
+  assert.deepEqual(view.refusals, [])
+  await view.unmount()
+})
+
+void test('sets the model groups cswap also switches on, and puts the weekly limit back to the 5-hour one', async () => {
+  let answer: AccountsAnswer = { ...ACCOUNTS, config: { threshold: 90, weeklyThreshold: 97, models: ['fable'] } }
+  const sent: (LimitInput | ModelsInput)[] = []
+  const host = mockHost({
+    requests: {
+      'cswap.accounts': () => answer,
+      'cswap.setLimit': (input) => {
+        sent.push(input)
+        return { ok: true }
+      },
+      'cswap.setModels': (input) => {
+        sent.push(input)
+        return { ok: true }
+      }
+    }
+  })
+  const view = await mount(panel, { host })
+  await view.select({ type: 'Tabs' }, 'limits')
+  assert.equal(view.valueOf({ type: 'Select' }), 'Fable')
+  await view.select({ type: 'Select' }, 'Fable,Opus')
+  await view.select({ type: 'Select' }, 'none')
+  await view.press({ type: 'Button', text: 'Same as 5-hour' })
+  assert.deepEqual(sent, [{ models: 'Fable,Opus' }, { models: null }, { key: 'weeklyThreshold', pct: null }])
+  // A value set in a terminal that no choice covers shows as none of them.
+  answer = { ...answer, config: { threshold: 90, weeklyThreshold: 97, models: ['fable', 'sonnet'] } }
+  await view.press({ label: 'Refresh usage' })
+  assert.equal(view.valueOf({ type: 'Select' }), '')
   assert.deepEqual(view.errors, [])
   assert.deepEqual(view.refusals, [])
   await view.unmount()

@@ -45,19 +45,25 @@ void test('runs cswap switch --json, cswap switch N --json, cswap enable N and c
   assert.equal(await failing.run('switch'), '{"schemaVersion": 1}\n')
 })
 
-void test('runs cswap config set for the two global lines and cswap threshold N PCT or --unset, and fails them on a non-zero exit', async () => {
+void test('runs cswap config set and unset for the global lines and the model groups, and cswap threshold N PCT or --unset, and fails them on a non-zero exit', async () => {
   const { calls, run } = recordingExecFile(null, 'autoswitch.threshold = 85\n')
   await run('config set autoswitch.threshold 85')
   await run('config set autoswitch.weeklyThreshold 99.9')
   await run('threshold 2 70')
   await run('threshold 2 --unset')
+  await run('config set autoswitch.model Fable,Opus')
+  await run('config unset autoswitch.model')
+  await run('config unset autoswitch.weeklyThreshold')
   assert.deepEqual(
     calls.map((call) => call.args),
     [
       ['config', 'set', 'autoswitch.threshold', '85'],
       ['config', 'set', 'autoswitch.weeklyThreshold', '99.9'],
       ['threshold', '2', '70'],
-      ['threshold', '2', '--unset']
+      ['threshold', '2', '--unset'],
+      ['config', 'set', 'autoswitch.model', 'Fable,Opus'],
+      ['config', 'unset', 'autoswitch.model'],
+      ['config', 'unset', 'autoswitch.weeklyThreshold']
     ]
   )
   const failing = recordingExecFile(Object.assign(new Error('Command failed'), { code: 1 }), '', 'Error: threshold must be between 40 and 99.9, got 30')
@@ -66,7 +72,7 @@ void test('runs cswap config set for the two global lines and cswap threshold N 
 
 void test('refuses every other command before anything runs', async () => {
   const { calls, run } = recordingExecFile()
-  const refused = ['switch 1 --force', 'switch personal@example.com', 'switch 0', 'switch 1234567', 'switch --to 1', 'status --json; cswap switch', 'add', 'constructor', '', 'enable', 'disable 0', 'enable 01', 'disable 1234567', 'enable 1 --x', 'enable 1\n', 'remove 1', 'config set autoswitch.model all', 'config set autoswitch.threshold 101', 'config set autoswitch.threshold 85 --debug', 'config unset autoswitch.threshold', 'threshold 2 85 --debug', 'threshold 0 85', 'threshold 2 1e3', 'threshold 2 85.25', 'threshold work 85', 'threshold 2']
+  const refused = ['switch 1 --force', 'switch personal@example.com', 'switch 0', 'switch 1234567', 'switch --to 1', 'status --json; cswap switch', 'add', 'constructor', '', 'enable', 'disable 0', 'enable 01', 'disable 1234567', 'enable 1 --x', 'enable 1\n', 'remove 1', 'config set autoswitch.threshold 101', 'config set autoswitch.threshold 85 --debug', 'config unset autoswitch.threshold', 'config unset autoswitch.strategy', 'config unset autoswitch.model --debug', 'config set autoswitch.model Sonnet', 'config set autoswitch.model Fable,Sonnet', 'config set autoswitch.model fable', 'config set autoswitch.model Fable Opus', 'threshold 2 85 --debug', 'threshold 0 85', 'threshold 2 1e3', 'threshold 2 85.25', 'threshold work 85', 'threshold 2']
   await Promise.all(refused.map((query) => assert.rejects(run(query), /is not an allowed command/)))
   assert.deepEqual(calls, [])
 })
