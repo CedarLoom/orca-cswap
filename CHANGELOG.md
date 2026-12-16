@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.6.0](https://github.com/CedarLoom/orca-cswap/compare/v0.5.2...v0.6.0) (2026-12-16)
+
+
+### Features
+
+* **panel:** choose the model limits cswap switches on, and say what an account limit covers ([#90](https://github.com/CedarLoom/orca-cswap/issues/90)) ([026fb36](https://github.com/CedarLoom/orca-cswap/commit/026fb36d45a262a28b3425b00442d4cd8b26e929))
+* **panel:** set cswap's global and per-account usage limits from a Limits tab ([#88](https://github.com/CedarLoom/orca-cswap/issues/88)) ([c6355cd](https://github.com/CedarLoom/orca-cswap/commit/c6355cd5eaea3a5c506d592a9ed6ebf4316eac87))
+
 ## [0.5.2](https://github.com/CedarLoom/orca-cswap/compare/v0.5.1...v0.5.2) (2026-12-15)
 
 
