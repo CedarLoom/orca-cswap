@@ -40,7 +40,19 @@ export default defineCheck({
         ok: true,
         accounts: parseList(LIST.replace('"alias": "work",', '"alias": "work", "threshold": 70,'), NOW),
         threshold: 75,
-        config: { threshold: 95, weeklyThreshold: 95, models: [] },
+        config: { threshold: 95, weeklyThreshold: null, models: ['fable'] },
+        fetchedAt: NOW
+      })
+    }
+  },
+  'limits-weekly': {
+    persisted: { plugin: { view: 'limits' } },
+    requests: {
+      'cswap.accounts': () => ({
+        ok: true,
+        accounts: parseList(LIST.replace('"alias": "work",', '"alias": "work", "threshold": 70,'), NOW),
+        threshold: 75,
+        config: { threshold: 95, weeklyThreshold: 97, models: [] },
         fetchedAt: NOW
       })
     }

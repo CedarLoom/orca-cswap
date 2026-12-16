@@ -455,6 +455,22 @@ void test('sets the global lines and an account own line through cswap, and refu
   await mounted.deactivate()
 })
 
+void test('unsets the weekly line, never the 5-hour one, and sets or unsets the model groups cswap switches on', async () => {
+  const { mounted, writes } = await start({ status: statusManaged(42), list: LIST, config: CONFIG })
+  const answers = [
+    await mounted.request('cswap.setLimit', { key: 'weeklyThreshold', pct: null }),
+    await mounted.request('cswap.setLimit', { key: 'threshold', pct: null }),
+    await mounted.request('cswap.setModels', { models: 'Fable,Opus' }),
+    await mounted.request('cswap.setModels', { models: null })
+  ]
+  assert.deepEqual(
+    answers.map((answer) => answer.ok),
+    [true, false, true, true]
+  )
+  assert.deepEqual(writes, ['config unset autoswitch.weeklyThreshold', 'config set autoswitch.model Fable,Opus', 'config unset autoswitch.model'])
+  await mounted.deactivate()
+})
+
 void test('fails an account limit that cswap reports for another account, as after a cswap move', async () => {
   const { mounted } = await start({ status: statusManaged(42), list: LIST, config: CONFIG, threshold: 'Set Account-2 (lab@example.com) threshold to 70%.\n' })
   const answer = await mounted.request('cswap.setAccountLimit', { ...WORK, pct: 70 })

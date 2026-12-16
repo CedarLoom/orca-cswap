@@ -1,7 +1,7 @@
 // Shows the accounts `cswap list --json` reports, one card each with a gauge per usage window, a
 // switch that turns the account on or off, a Use account button that makes it the active one, and a
-// sign-in button where cswap needs a new sign-in; its Limits tab sets cswap's global switch lines and
-// each account's own. The worker's polls keep it current while it is open.
+// sign-in button where cswap needs a new sign-in; its Limits tab sets cswap's global switch lines, the
+// model groups it also switches on, and each account's own line. The worker's polls keep it current while it is open.
 // Orca compiles the JSX when the panel loads.
 import {
   atom,
@@ -24,6 +24,7 @@ import {
   read,
   RelativeTime,
   Row,
+  Select,
   set,
   Spinner,
   Stack,
@@ -38,7 +39,7 @@ import {
   type Tone
 } from 'orca'
 import type { Account, AutoSwitchConfig, LimitKey } from './cswap-json'
-import { isLimit, type AccountRef, type AccountsAnswer, type Outcome } from './protocol'
+import { isLimit, MODEL_CHOICES, type AccountRef, type AccountsAnswer, type ModelChoice, type Outcome } from './protocol'
 import {
   highestTone,
   linesOf,
@@ -436,8 +437,10 @@ async function saveLimit(id: string, draft: string | undefined, request: () => P
   if (await change(id, request)) update(typedLimits, ({ [id]: now, ...rest }) => (now === undefined || now === draft ? rest : { ...rest, [id]: now }))
 }
 
-/** A limit field with its Save button; `current`: cswap's value, null when unset. */
-function LimitField({ id, label, description, current, save }: { id: string; label: string; description: string; current: number | null; save: (pct: number) => Promise<Outcome> }) {
+type LimitFieldProps = { id: string; label: string; description: string; current: number | null; placeholder: string; save: (pct: number) => Promise<Outcome> }
+
+/** A limit field with its Save button; `current`: cswap's value, null when unset, which shows `placeholder`. */
+function LimitField({ id, label, description, current, placeholder, save }: LimitFieldProps) {
   const typed = read(typedLimits)[id]
   const error = read(changeError)
   const text = typed ?? (current === null ? '' : String(current))
@@ -453,7 +456,7 @@ function LimitField({ id, label, description, current, save }: { id: string; lab
     <Field label={label} description={description} {...(message === null ? {} : { error: message })}>
       <Row gap="sm" align="center">
         <Box grow minWidth={0}>
-          <Input label={label} labelHidden value={text} invalid={invalid} placeholder="Not set" onChange={(value) => update(typedLimits, (all) => ({ ...all, [id]: value }))} onSubmit={submit} />
+          <Input label={label} labelHidden value={text} invalid={invalid} placeholder={placeholder} onChange={(value) => update(typedLimits, (all) => ({ ...all, [id]: value }))} onSubmit={submit} />
         </Box>
         <Button size="sm" variant="solid" icon="check" disabled={busy || pct === null || pct === current} onPress={submit}>
           Save
@@ -463,9 +466,68 @@ function LimitField({ id, label, description, current, save }: { id: string; lab
   )
 }
 
-/** Saves a global line in cswap. */
-function setLimit(key: LimitKey): (pct: number) => Promise<Outcome> {
+/** Saves a global line in cswap; null unsets the weekly one. */
+function setLimit(key: LimitKey): (pct: number | null) => Promise<Outcome> {
   return (pct) => plugin.request('cswap.setLimit', { key, pct }, CHANGE_TIMEOUT)
+}
+
+/** The global weekly line, with Same as 5-hour to unset it and a warning while it is set. */
+function WeeklyLimit({ config }: { config: AutoSwitchConfig }) {
+  const id = limitId('weeklyThreshold')
+  const draft = read(typedLimits)[id]
+  const weeklySet = config.weeklyThreshold !== null
+  const description = weeklySet
+    ? 'The weekly and model windows of every account. cswap takes 50 to 99.9.'
+    : "Same as 5-hour: each account's weekly and model windows use its 5-hour limit, its own included. Setting one stops account limits from covering them. cswap takes 50 to 99.9."
+  return (
+    <Stack gap="xs">
+      <LimitField id={id} label="Weekly limit (%)" description={description} current={config.weeklyThreshold} placeholder={`Same as 5-hour (${percentText(config.threshold)})`} save={setLimit('weeklyThreshold')} />
+      {weeklySet ? (
+        <>
+          <Callout tone="warning" icon="warning" title="Account limits cover 5 hours only">
+            While a global weekly limit is set, an account's own limit no longer covers its weekly and model windows: they use this limit.
+          </Callout>
+          <Row>
+            <Button size="sm" variant="ghost" icon="refresh" disabled={read(changing)} onPress={() => void saveLimit(id, draft, () => setLimit('weeklyThreshold')(null))}>
+              Same as 5-hour
+            </Button>
+          </Row>
+        </>
+      ) : null}
+    </Stack>
+  )
+}
+
+const MODEL_LABELS: Record<ModelChoice | 'none', string> = { none: 'None', Fable: 'Fable', Opus: 'Opus', 'Fable,Opus': 'Fable and Opus', all: 'All models' }
+
+/** The choice that matches `autoswitch.model` as cswap reads it (lowercased, any order); null when none does. */
+function modelChoiceOf(models: readonly string[]): ModelChoice | 'none' | null {
+  if (models.length === 0) return 'none'
+  const same = (names: readonly string[]): boolean => names.length === models.length && names.every((name) => models.includes(name))
+  return MODEL_CHOICES.find((choice) => same(choice.toLowerCase().split(','))) ?? null
+}
+
+/** `autoswitch.model`: the model groups whose weekly window also moves cswap, at the weekly line. */
+function ModelLimit({ config }: { config: AutoSwitchConfig }) {
+  const id = limitId('model')
+  const error = read(changeError)
+  const chosen = modelChoiceOf(config.models)
+  const save = (value: string): void => {
+    const models = MODEL_CHOICES.find((choice) => choice === value) ?? null
+    void change(id, () => plugin.request('cswap.setModels', { models }, CHANGE_TIMEOUT))
+  }
+  return (
+    <Field label="Also switch on model limits" description="Model groups whose weekly window also makes cswap switch away, at the weekly limit." {...(error?.key === id ? { error: error.text } : {})}>
+      <Select
+        label="Also switch on model limits"
+        labelHidden
+        options={(['none', ...MODEL_CHOICES] as const).map((value) => ({ value, label: MODEL_LABELS[value] }))}
+        {...(chosen === null ? { placeholder: `Other: ${config.models.join(', ')}` } : { value: chosen })}
+        disabled={read(changing)}
+        onChange={save}
+      />
+    </Field>
+  )
 }
 
 function GlobalLimits({ current }: { current: AccountsAnswer & { ok: true } }) {
@@ -474,14 +536,9 @@ function GlobalLimits({ current }: { current: AccountsAnswer & { ok: true } }) {
   return (
     <Card title="Global limits" description="cswap switches away from the active account once a window reaches its limit.">
       <Stack gap="sm">
-        <LimitField id={limitId('threshold')} label="5-hour limit (%)" description="Every account without its own limit. cswap takes 40 to 99.9." current={config.threshold} save={setLimit('threshold')} />
-        <LimitField
-          id={limitId('weeklyThreshold')}
-          label="Weekly limit (%)"
-          description="The weekly and model windows of every account; unset, they follow the 5-hour limit. cswap takes 50 to 99.9."
-          current={config.weeklyThreshold}
-          save={setLimit('weeklyThreshold')}
-        />
+        <LimitField id={limitId('threshold')} label="5-hour limit (%)" description="Every account without its own limit. cswap takes 40 to 99.9." current={config.threshold} placeholder="Not set" save={setLimit('threshold')} />
+        <WeeklyLimit config={config} />
+        <ModelLimit config={config} />
       </Stack>
     </Card>
   )
@@ -501,7 +558,7 @@ function AccountLimits({ current }: { current: AccountsAnswer & { ok: true } }) 
     return { key: keyOf(each), cells }
   })
   return (
-    <Card title="Account limits" description="Usage and limit per window. An account's own limit replaces the global 5-hour limit for it alone. Select an account to change it.">
+    <Card title="Account limits" description="Usage and limit per window. Select an account to give it its own limit.">
       <Stack gap="sm">
         <Table
           label="Account limits"
@@ -523,20 +580,21 @@ function AccountLimits({ current }: { current: AccountsAnswer & { ok: true } }) 
   )
 }
 
-/** The selected account's own limit and its reset to the global one. */
-/** What an account's own limit covers besides 5 hours: cswap's per-account threshold covers the weekly windows only while no global weekly line is set. */
+/** The windows an account's own limit covers: cswap's per-account threshold covers the weekly and model windows only while no global weekly line is set. */
 function coverage(config: AutoSwitchConfig | null): string {
-  if (config === null) return "cswap's settings could not be read, so whether its weekly windows follow it is unknown."
-  return config.weeklyThreshold === null ? 'Its weekly windows follow it too.' : 'Its weekly limit stays the global one.'
+  if (config === null) return "cswap's settings could not be read, so which windows it covers is unknown."
+  if (config.weeklyThreshold !== null) return 'Covers its 5-hour window only: its weekly and model windows use the global weekly limit.'
+  return config.models.length === 0 ? 'Covers its 5-hour and weekly windows.' : 'Covers its 5-hour, weekly and model windows.'
 }
 
+/** The selected account's own limit and its reset to the global one. */
 function AccountLimit({ account, config }: { account: Account; config: AutoSwitchConfig | null }) {
   const id = limitId(keyOf(account))
   const save = (pct: number | null) => plugin.request('cswap.setAccountLimit', { ...refOf(account), pct }, CHANGE_TIMEOUT)
   const draft = read(typedLimits)[id]
   return (
     <Stack gap="xs">
-      <LimitField id={id} label={`Own 5-hour limit of #${account.number} (%)`} description={`${coverage(config)} Use global limit removes it. cswap takes 40 to 99.9.`} current={account.threshold} save={save} />
+      <LimitField id={id} label={`Own 5-hour limit of #${account.number} (%)`} description={`${coverage(config)} Use global limit removes it. cswap takes 40 to 99.9.`} current={account.threshold} placeholder={`Global (${percentText(linesOf(null, config).fiveHour)})`} save={save} />
       <Row>
         <Button size="sm" variant="ghost" icon="refresh" disabled={read(changing) || account.threshold === null} onPress={() => void saveLimit(id, draft, () => save(null))}>
           Use global limit

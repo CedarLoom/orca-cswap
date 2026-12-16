@@ -21,8 +21,18 @@ export function isLimit(value: unknown): value is number {
   return typeof value === 'number' && value >= 0 && value <= 100 && /^\d+(\.\d)?$/.test(String(value))
 }
 
-/** A global switch line to set: `pct` passes isLimit, and cswap narrows its range further. */
-export type LimitInput = { key: LimitKey; pct: number }
+/**
+ * A global switch line to set: `pct` passes isLimit, and cswap narrows its range further. A null `pct`
+ * unsets the weekly line, which then follows each account's 5-hour line; the 5-hour line is never unset.
+ */
+export type LimitInput = { key: LimitKey; pct: number | null }
+
+/** The values of `autoswitch.model` the panel sets: the model groups whose weekly window also moves cswap. */
+export const MODEL_CHOICES = ['Fable', 'Opus', 'Fable,Opus', 'all'] as const
+export type ModelChoice = (typeof MODEL_CHOICES)[number]
+
+/** `models`: null unsets `autoswitch.model`, so no model group moves cswap. */
+export type ModelsInput = { models: ModelChoice | null }
 
 /** An account's own switch line: `pct` as in LimitInput, or null to go back to the global one. */
 export type AccountLimitInput = AccountRef & { pct: number | null }
@@ -43,8 +53,10 @@ declare module 'orca' {
     'cswap.setOn': { input: SetOnInput; output: Outcome }
     /** Makes an account that is on and needs no new sign-in the active one (`cswap switch N`). */
     'cswap.use': { input: AccountRef; output: Outcome }
-    /** Sets a global switch line (`cswap config set autoswitch.threshold|weeklyThreshold PCT`). */
+    /** Sets a global switch line (`cswap config set autoswitch.threshold|weeklyThreshold PCT`), or unsets the weekly one. */
     'cswap.setLimit': { input: LimitInput; output: Outcome }
+    /** Sets `autoswitch.model` (`cswap config set autoswitch.model NAMES`) or unsets it. */
+    'cswap.setModels': { input: ModelsInput; output: Outcome }
     /** Sets or removes an account's own switch line (`cswap threshold N PCT`, `cswap threshold N --unset`). */
     'cswap.setAccountLimit': { input: AccountLimitInput; output: Outcome }
     /** Starts `cswap login N` for an account that needs a new sign-in, or answers the one already running for it. */

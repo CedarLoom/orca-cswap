@@ -7,7 +7,19 @@ import { execFile, spawn } from 'node:child_process'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { createCswapRunner, startCswapLogin, type CswapLogin, type RunCswap } from './cswap-command'
 import { parseConfig, parseList, parseStatus, parseSwitch, type Account, type ActiveAccount, type AutoSwitchConfig } from './cswap-json'
-import { isLimit, type AccountLimitInput, type AccountRef, type AccountsAnswer, type LimitInput, type LoginAnswer, type LoginCodeInput, type Outcome, type SetOnInput } from './protocol'
+import {
+  isLimit,
+  MODEL_CHOICES,
+  type AccountLimitInput,
+  type AccountRef,
+  type AccountsAnswer,
+  type LimitInput,
+  type LoginAnswer,
+  type LoginCodeInput,
+  type ModelsInput,
+  type Outcome,
+  type SetOnInput
+} from './protocol'
 import { alertThresholds, nextAlert, type AlertThresholds } from './usage-alert'
 import { highestTone, isWatched, linesOf, paceText, percentText, resetText, windowsOf, type NamedWindow, type SwitchLines, type UsageTone } from './usage-windows'
 
@@ -258,7 +270,13 @@ function isSetOnInput(input: unknown): input is SetOnInput {
 function isLimitInput(input: unknown): input is LimitInput {
   if (typeof input !== 'object' || input === null) return false
   const { key, pct } = input as Partial<Record<keyof LimitInput, unknown>>
-  return (key === 'threshold' || key === 'weeklyThreshold') && isLimit(pct)
+  return (key === 'threshold' && isLimit(pct)) || (key === 'weeklyThreshold' && (pct === null || isLimit(pct)))
+}
+
+function isModelsInput(input: unknown): input is ModelsInput {
+  if (typeof input !== 'object' || input === null) return false
+  const { models } = input as Partial<Record<keyof ModelsInput, unknown>>
+  return models === null || MODEL_CHOICES.some((choice) => choice === models)
 }
 
 function isAccountLimitInput(input: unknown): input is AccountLimitInput {
@@ -343,9 +361,13 @@ async function use(deps: WorkerDeps, ref: AccountRef): Promise<void> {
   if (active.kind !== 'managed' || !sameAccount(active.account, account)) throw new Error(`cswap did not switch to ${account.name}`)
 }
 
-/** Sets a global switch line; cswap refuses a value outside its range. */
-async function setLimit(run: RunCswap, input: LimitInput): Promise<void> {
-  await run(`config set autoswitch.${input.key} ${input.pct}`)
+/** Sets a global switch line, or unsets the weekly one; cswap refuses a value outside its range. */
+async function setLimit(run: RunCswap, { key, pct }: LimitInput): Promise<void> {
+  await run(pct === null ? 'config unset autoswitch.weeklyThreshold' : `config set autoswitch.${key} ${pct}`)
+}
+
+async function setModels(run: RunCswap, { models }: ModelsInput): Promise<void> {
+  await run(models === null ? 'config unset autoswitch.model' : `config set autoswitch.model ${models}`)
 }
 
 /** Sets or removes the account's own switch line; cswap refuses a value outside its range. */
@@ -384,6 +406,9 @@ function handleChanges(orca: OrcaWorkerApi, deps: WorkerDeps, poll: () => Promis
   orca.panels.handle('cswap.use', async (input: unknown) => (isAccountRef(input) ? change(() => use(deps, input)) : { ok: false, error: 'Not an account to use' }))
   orca.panels.handle('cswap.setLimit', async (input: unknown) =>
     isLimitInput(input) ? change(() => setLimit(deps.run, input)) : { ok: false, error: 'Not a limit from 0 to 100' }
+  )
+  orca.panels.handle('cswap.setModels', async (input: unknown) =>
+    isModelsInput(input) ? change(() => setModels(deps.run, input)) : { ok: false, error: 'Not a model choice' }
   )
   orca.panels.handle('cswap.setAccountLimit', async (input: unknown) =>
     isAccountLimitInput(input) ? change(() => setAccountLimit(deps, input)) : { ok: false, error: 'Not an account limit from 0 to 100' }
