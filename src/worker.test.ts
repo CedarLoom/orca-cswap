@@ -348,6 +348,21 @@ void test('keeps the sign-in marker of an account the list found expired while c
   await mounted.deactivate()
 })
 
+void test('notifies again for an account the list found needing a new sign-in, renewed and expired again while cswap list fails', async () => {
+  // The list sees account 1 as cswap status does: relogin_required, which the status reports too.
+  const relogin = STATUS_EXPIRED.replace('"token_expired"', '"relogin_required"')
+  const output = { status: relogin, list: LIST.replace('"token_expired"', '"relogin_required"'), config: CONFIG }
+  const { host, mounted, poll } = await start(output)
+  output.list = 'Usage: cswap [-h]'
+  // Renewed: cswap status no longer reports relogin_required.
+  output.status = STATUS_EXPIRED
+  await poll()
+  output.status = relogin
+  await poll()
+  assert.deepEqual(notified(host), ['Sign in again to personal@example.com', 'Sign in again to personal@example.com'])
+  await mounted.deactivate()
+})
+
 void test('notifies again for an active account whose login was renewed and expired again while cswap list fails', async () => {
   const relogin = STATUS_EXPIRED.replace('"token_expired"', '"relogin_required"')
   const output = { status: relogin, list: 'Usage: cswap [-h]', config: CONFIG }

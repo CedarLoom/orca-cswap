@@ -181,11 +181,11 @@ async function alertOnCrossing(orca: OrcaWorkerApi, active: ActiveAccount, thres
 }
 
 /**
- * Each account's own cswap line and expired sign-in at the last good `cswap list`, by e-mail and organization:
- * `cswap status` sends neither the line nor `loginExpiresAt`, and a failed list must not move the alert points or
- * clear a sign-in marker the list set.
+ * Each account's own cswap line at the last good `cswap list`, and whether its sign-in had expired by
+ * `loginExpiresAt` alone, by e-mail and organization: `cswap status` sends neither, and a failed list must not move
+ * the alert points or clear a sign-in marker only the list could set.
  */
-type Listed = Map<string, { threshold: number | null; loginExpired: boolean }>
+type Listed = Map<string, { threshold: number | null; expiredByDate: boolean }>
 
 function accountKey(account: Pick<Account, 'email' | 'organizationUuid'>): string {
   return `${account.email}:${account.organizationUuid}`
@@ -197,12 +197,17 @@ function sameAccount(a: Pick<Account, 'email' | 'organizationUuid'>, b: Pick<Acc
 
 /**
  * Without the list, the active account's own `relogin_required` from `cswap status` still warns, and a renewed one
- * still clears its notified marker; one the last good list found expired keeps it, as the status cannot see `loginExpiresAt`.
+ * still clears its notified marker. One the last good list found expired by `loginExpiresAt` alone keeps it, as the
+ * status cannot see that date: its renewal during a list outage shows at the next good list.
  */
+function listedFacts(account: Account): { threshold: number | null; expiredByDate: boolean } {
+  return { threshold: account.threshold, expiredByDate: account.loginExpired && account.usageStatus !== 'relogin_required' }
+}
+
 function statusAccounts(active: ActiveAccount, lastListed: Listed): Account[] {
   if (active.kind !== 'managed') return []
-  const listedExpired = lastListed.get(accountKey(active.account))?.loginExpired === true
-  return listedExpired && !active.account.loginExpired ? [] : [active.account]
+  const expiredByDate = lastListed.get(accountKey(active.account))?.expiredByDate === true
+  return expiredByDate && !active.account.loginExpired ? [] : [active.account]
 }
 
 async function refreshStatus(orca: OrcaWorkerApi, { run, now }: WorkerDeps, readConfig: ConfigReader, lastListed: Listed): Promise<void> {
@@ -233,7 +238,7 @@ async function refreshStatus(orca: OrcaWorkerApi, { run, now }: WorkerDeps, read
     const fetchedAt = now()
     const listed = parseList(await run('list'), now())
     reading = accountsReading(listed, fetchedAt, override, config)
-    for (const account of listed) lastListed.set(accountKey(account), { threshold: account.threshold, loginExpired: account.loginExpired })
+    for (const account of listed) lastListed.set(accountKey(account), listedFacts(account))
     // The status account is the active one even when the list, read later, says otherwise.
     const activeKey = active.kind === 'managed' ? accountKey(active.account) : null
     inactive = listed.filter((account) => !account.active && accountKey(account) !== activeKey).map((account) => [account, alertThresholds(linesOf(account.threshold, config), override)])
