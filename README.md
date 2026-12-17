@@ -1,5 +1,7 @@
 # orca-cswap
 
+[![Sponsor](https://img.shields.io/badge/Sponsor-eikelandin-db61a2?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/eikelandin)
+
 This plugin for [Orca](https://github.com/stablyai/orca), an app for running coding agents, shows which Claude account you are using and how close it is to its usage limits. It is for people who switch between several Claude accounts with [claude-swap](https://github.com/realiti4/claude-swap), the `cswap` command.
 
 It reads, except for one switch per account that turns the account on or off in cswap, a **Use account** button that switches Claude Code to that account, a button that runs `cswap login N` for an account whose sign-in has expired, and a **Limits** tab that sets cswap's switch lines and the model groups it switches on; turning off the active account first switches Claude Code to the next account that is on. It changes no other cswap setting. Its readings use none of your Claude usage, unless you turned on cswap's usage probe (see [What the plugin runs](#what-the-plugin-runs)).
