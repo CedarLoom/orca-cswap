@@ -44,6 +44,12 @@ export type AccountLimitInput = AccountRef & { pct: number | null }
 
 export type Outcome = { ok: true } | { ok: false; error: string }
 
+/** What a change request answers: `refresh` is the status refresh queued after it, or 0 when none was queued. */
+export type ChangeAnswer = Outcome & { refresh: number }
+
+/** Posted after every status refresh, success or failure: `listed` is true when it first posted `cswap.accounts`. */
+export type RefreshedEvent = { refresh: number; listed: boolean }
+
 /** `link`: the sign-in page `cswap login` printed, to open in a browser where the account can sign in. */
 export type LoginAnswer = { ok: true; link: string } | { ok: false; error: string }
 
@@ -55,15 +61,15 @@ declare module 'orca' {
     /** The accounts `cswap list --json` reports, or why it could not list them. */
     'cswap.accounts': { output: AccountsAnswer }
     /** Switches an account on (`cswap enable`) or off (`cswap disable`, after a switch away when it is active). */
-    'cswap.setOn': { input: SetOnInput; output: Outcome }
+    'cswap.setOn': { input: SetOnInput; output: ChangeAnswer }
     /** Makes an account that is on and needs no new sign-in the active one (`cswap switch N`). */
-    'cswap.use': { input: AccountRef; output: Outcome }
+    'cswap.use': { input: AccountRef; output: ChangeAnswer }
     /** Sets a global switch line (`cswap config set autoswitch.threshold|weeklyThreshold PCT`), or unsets the weekly one. */
-    'cswap.setLimit': { input: LimitInput; output: Outcome }
+    'cswap.setLimit': { input: LimitInput; output: ChangeAnswer }
     /** Sets `autoswitch.model` (`cswap config set autoswitch.model NAMES`) or unsets it. */
-    'cswap.setModels': { input: ModelsInput; output: Outcome }
+    'cswap.setModels': { input: ModelsInput; output: ChangeAnswer }
     /** Sets or removes an account's own switch line (`cswap threshold N PCT`, `cswap threshold N --unset`). */
-    'cswap.setAccountLimit': { input: AccountLimitInput; output: Outcome }
+    'cswap.setAccountLimit': { input: AccountLimitInput; output: ChangeAnswer }
     /** Starts `cswap login N` for an account that needs a new sign-in, or answers the one already running for it. */
     'cswap.login': { input: AccountRef; output: LoginAnswer }
     /** Types the code into the running `cswap login`. */
@@ -74,7 +80,9 @@ declare module 'orca' {
   interface PluginPanelEvents {
     /** The accounts each status poll read, about once a minute and after each change. */
     'cswap.accounts': Extract<AccountsAnswer, { ok: true }>
+    /** Posted after every status refresh, success or failure, with whether it posted `cswap.accounts`. */
+    'cswap.refreshed': RefreshedEvent
     /** The running `cswap login` of the account ended: ok once `cswap list` no longer reports it as needing a new sign-in. */
-    'cswap.loginEnded': Outcome & Pick<AccountRef, 'email' | 'organizationUuid'>
+    'cswap.loginEnded': Outcome & Pick<AccountRef, 'email' | 'organizationUuid'> & { refresh: number }
   }
 }

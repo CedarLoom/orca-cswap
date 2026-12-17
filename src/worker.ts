@@ -14,6 +14,7 @@ import {
   type AccountLimitInput,
   type AccountRef,
   type AccountsAnswer,
+  type ChangeAnswer,
   type LimitInput,
   type LoginAnswer,
   type LoginCodeInput,
@@ -230,7 +231,7 @@ function statusAccounts(active: ActiveAccount, lastListed: Listed): Account[] {
   return expiredByDate && !active.account.loginExpired ? [] : [active.account]
 }
 
-async function refreshStatus(orca: OrcaWorkerApi, { run, now }: WorkerDeps, readConfig: ConfigReader, lastListed: Listed): Promise<void> {
+async function refreshStatus(orca: OrcaWorkerApi, { run, now }: WorkerDeps, readConfig: ConfigReader, lastListed: Listed): Promise<boolean> {
   let active: ActiveAccount
   let override: number | null
   let config: AutoSwitchConfig | null
@@ -241,7 +242,7 @@ async function refreshStatus(orca: OrcaWorkerApi, { run, now }: WorkerDeps, read
   } catch (error) {
     const tooltip = clip(message(error), MAX_TOOLTIP)
     await orca.host.call('statusBar.update', { id: STATUS_ITEM, icon: 'gauge', text: 'cswap: error', tone: 'danger', tooltip })
-    return
+    return false
   }
   let listError: string | null = null
   let reading: AccountsReading | null = null
@@ -277,6 +278,7 @@ async function refreshStatus(orca: OrcaWorkerApi, { run, now }: WorkerDeps, read
   if (reading !== null) orca.panels.post('cswap.accounts', reading)
   await alertOnCrossing(orca, active, thresholds, inactive)
   await settleNotices(orca, accounts.map((account) => notifySignIn(orca, account)))
+  return reading !== null
 }
 
 type AccountsReading = Extract<AccountsAnswer, { ok: true }>
@@ -422,37 +424,39 @@ async function setAccountLimit(deps: WorkerDeps, input: AccountLimitInput): Prom
 
 /**
  * Answers the panel's on/off toggles, Use account presses and limits one at a time, so two cannot both pass the
- * last-account check, and refreshes the status after each.
+ * last-account check, and queues a status refresh after each without waiting for it.
  */
-function handleChanges(orca: OrcaWorkerApi, deps: WorkerDeps, poll: () => Promise<void>): void {
+function handleChanges(orca: OrcaWorkerApi, deps: WorkerDeps, queuePoll: () => number): void {
   let changes: Promise<unknown> = Promise.resolve()
-  const change = (task: () => Promise<void>): Promise<Outcome> => {
-    const answer = changes.then(async (): Promise<Outcome> => {
+  const change = (task: () => Promise<void>): Promise<ChangeAnswer> => {
+    const answer = changes.then(async (): Promise<ChangeAnswer> => {
+      let outcome: Outcome
       try {
         await task()
-        return { ok: true }
+        outcome = { ok: true }
       } catch (error) {
-        return { ok: false, error: message(error) }
-      } finally {
-        // Also after a failure: a switch may have run before it.
-        void poll()
+        outcome = { ok: false, error: message(error) }
       }
+      // Also after a failure: a switch may have run before it.
+      return { ...outcome, refresh: queuePoll() }
     })
     changes = answer
     return answer
   }
   orca.panels.handle('cswap.setOn', async (input: unknown) =>
-    isSetOnInput(input) ? change(() => setOn(deps, input)) : { ok: false, error: 'Not an account to switch on or off' }
+    isSetOnInput(input) ? change(() => setOn(deps, input)) : { ok: false, error: 'Not an account to switch on or off', refresh: 0 }
   )
-  orca.panels.handle('cswap.use', async (input: unknown) => (isAccountRef(input) ? change(() => use(deps, input)) : { ok: false, error: 'Not an account to use' }))
+  orca.panels.handle('cswap.use', async (input: unknown) =>
+    isAccountRef(input) ? change(() => use(deps, input)) : { ok: false, error: 'Not an account to use', refresh: 0 }
+  )
   orca.panels.handle('cswap.setLimit', async (input: unknown) =>
-    isLimitInput(input) ? change(() => setLimit(deps.run, input)) : { ok: false, error: 'Not a limit from 0 to 100' }
+    isLimitInput(input) ? change(() => setLimit(deps.run, input)) : { ok: false, error: 'Not a limit from 0 to 100', refresh: 0 }
   )
   orca.panels.handle('cswap.setModels', async (input: unknown) =>
-    isModelsInput(input) ? change(() => setModels(deps.run, input)) : { ok: false, error: 'Not a model choice' }
+    isModelsInput(input) ? change(() => setModels(deps.run, input)) : { ok: false, error: 'Not a model choice', refresh: 0 }
   )
   orca.panels.handle('cswap.setAccountLimit', async (input: unknown) =>
-    isAccountLimitInput(input) ? change(() => setAccountLimit(deps, input)) : { ok: false, error: 'Not an account limit from 0 to 100' }
+    isAccountLimitInput(input) ? change(() => setAccountLimit(deps, input)) : { ok: false, error: 'Not an account limit from 0 to 100', refresh: 0 }
   )
 }
 
@@ -491,7 +495,7 @@ function handleSignInSteps(orca: OrcaWorkerApi, running: () => SignIn | null): v
  * Answers the panel's sign-in requests, one `cswap login` at a time as cswap allows; returns what stops the
  * running one on deactivate, after which a sign-in's end runs no cswap, posts nothing and starts no poll.
  */
-function handleSignIn(orca: OrcaWorkerApi, deps: WorkerDeps, poll: () => Promise<void>, onRenewed: (key: string) => void): () => void {
+function handleSignIn(orca: OrcaWorkerApi, deps: WorkerDeps, queuePoll: () => number, onRenewed: (key: string) => void): () => void {
   let current: SignIn | null = null
   let stopped = false
   const begin = (ref: AccountRef): SignIn => {
@@ -506,8 +510,8 @@ function handleSignIn(orca: OrcaWorkerApi, deps: WorkerDeps, poll: () => Promise
       end()
       if (outcome === null || stopped) return
       if (outcome.ok) onRenewed(signIn.key)
-      orca.panels.post('cswap.loginEnded', { ...outcome, email: ref.email, organizationUuid: ref.organizationUuid })
-      void poll()
+      const refresh = queuePoll()
+      orca.panels.post('cswap.loginEnded', { ...outcome, email: ref.email, organizationUuid: ref.organizationUuid, refresh })
     }, end)
     return signIn
   }
@@ -530,11 +534,28 @@ function handleSignIn(orca: OrcaWorkerApi, deps: WorkerDeps, poll: () => Promise
   }
 }
 
+async function runRefresh(
+  orca: OrcaWorkerApi,
+  deps: WorkerDeps,
+  readConfig: ConfigReader,
+  state: { lastListed: Listed; renewed: Set<string>; deactivated: () => boolean }
+): Promise<boolean> {
+  try {
+    await clearRenewed(orca, state.lastListed, state.renewed)
+    if (state.deactivated()) return false
+    return await refreshStatus(orca, deps, readConfig, state.lastListed)
+  } catch (error) {
+    orca.log(`Status refresh failed: ${message(error)}`)
+    return false
+  }
+}
+
 export function createWorker(deps: WorkerDeps) {
   let stop: (() => void) | undefined
   let stopSignIn: (() => void) | undefined
   // A change's refresh or a queued poll after deactivate runs no cswap and posts nothing.
   let deactivated = false
+  let refreshes = 0
   return {
     activate: async (orca: OrcaWorkerApi): Promise<void> => {
       const readConfig = configReader(orca, deps.run)
@@ -542,24 +563,30 @@ export function createWorker(deps: WorkerDeps) {
       const renewed = new Set<string>()
       orca.panels.handle('cswap.accounts', () => listAccounts(orca, deps, readConfig))
       // One refresh at a time: a toggle's refresh and the timer's must not cross, or the older reading lands last.
-      // At most one waits; it reads cswap when it starts, so later calls share it.
+      // At most one waits; it reads cswap when it starts, so later calls share it and its number.
       let polling: Promise<void> = Promise.resolve()
-      let waiting = false
+      let waiting: number | null = null
+      const state = { lastListed, renewed, deactivated: () => deactivated }
+      const runOne = async (refresh: number): Promise<void> => {
+        waiting = null
+        if (deactivated) return
+        const listed = await runRefresh(orca, deps, readConfig, state)
+        if (!deactivated) orca.panels.post('cswap.refreshed', { refresh, listed })
+      }
+      const queuePoll = (): number => {
+        if (deactivated) return 0
+        if (waiting !== null) return waiting
+        const refresh = ++refreshes
+        waiting = refresh
+        polling = polling.then(() => runOne(refresh)).catch((error: unknown) => orca.log(`Status refresh failed: ${message(error)}`))
+        return refresh
+      }
       const poll = (): Promise<void> => {
-        if (waiting || deactivated) return polling
-        waiting = true
-        polling = polling
-          .then(async () => {
-            waiting = false
-            if (deactivated) return
-            await clearRenewed(orca, lastListed, renewed)
-            if (!deactivated) await refreshStatus(orca, deps, readConfig, lastListed)
-          })
-          .catch((error: unknown) => orca.log(`Status refresh failed: ${message(error)}`))
+        queuePoll()
         return polling
       }
-      handleChanges(orca, deps, poll)
-      stopSignIn = handleSignIn(orca, deps, poll, (key) => {
+      handleChanges(orca, deps, queuePoll)
+      stopSignIn = handleSignIn(orca, deps, queuePoll, (key) => {
         renewed.add(key)
       })
       stop = deps.every(POLL_MS, poll)
