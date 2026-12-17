@@ -13,6 +13,11 @@ export type AccountsAnswer =
 /** An account by its slot: `number` is the slot, which `cswap move` can change, so the e-mail and organization name it. */
 export type AccountRef = { number: number; email: string; organizationUuid: string }
 
+/** What identifies an account across slots, which `cswap move` changes. */
+export function accountKey(account: Pick<AccountRef, 'email' | 'organizationUuid'>): string {
+  return `${account.email}:${account.organizationUuid}`
+}
+
 /** An account to switch on or off. */
 export type SetOnInput = AccountRef & { on: boolean }
 
