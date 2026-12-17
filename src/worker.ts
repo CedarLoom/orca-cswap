@@ -8,6 +8,7 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import { createCswapRunner, startCswapLogin, type CswapLogin, type RunCswap } from './cswap-command'
 import { parseConfig, parseList, parseStatus, parseSwitch, type Account, type ActiveAccount, type AutoSwitchConfig } from './cswap-json'
 import {
+  accountKey,
   isLimit,
   MODEL_CHOICES,
   type AccountLimitInput,
@@ -121,7 +122,7 @@ async function showStatus(orca: OrcaWorkerApi, view: StatusView, expired: readon
 
 /** Notifies once when an account's login starts needing `cswap login`, and again only after it was renewed. */
 async function notifySignIn(orca: OrcaWorkerApi, account: Account): Promise<void> {
-  const key = `signin:${account.email}:${account.organizationUuid}`
+  const key = `signin:${accountKey(account)}`
   const wasExpired = (await orca.storage.get(key)) === true
   if (account.loginExpired && !wasExpired) {
     await orca.host.call('notifications.show', {
@@ -155,7 +156,7 @@ async function alertWindow(orca: OrcaWorkerApi, account: Account, window: NamedW
   const watched = isWatched(window, thresholds.lines)
   const session = window.kind === 'session'
   const threshold = session ? thresholds.fiveHour : thresholds.weekly
-  const key = `alert:${account.email}:${account.organizationUuid}:${window.id}`
+  const key = `alert:${accountKey(account)}:${window.id}`
   const wasAbove = (await orca.storage.get(key)) === true
   const { above, notify } = nextAlert(wasAbove, pct, threshold)
   // An inactive account or an unwatched window only clears its marker, so it alerts once active and watched again above its point.
@@ -186,10 +187,6 @@ async function alertOnCrossing(orca: OrcaWorkerApi, active: ActiveAccount, thres
  * the alert points or clear a sign-in marker only the list could set.
  */
 type Listed = Map<string, { threshold: number | null; expiredByDate: boolean }>
-
-function accountKey(account: Pick<Account, 'email' | 'organizationUuid'>): string {
-  return `${account.email}:${account.organizationUuid}`
-}
 
 function sameAccount(a: Pick<Account, 'email' | 'organizationUuid'>, b: Pick<Account, 'email' | 'organizationUuid'>): boolean {
   return a.email === b.email && a.organizationUuid === b.organizationUuid

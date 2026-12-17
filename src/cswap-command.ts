@@ -161,6 +161,7 @@ function lastError(stderr: string): string | null {
 /** Buffers stdout and stderr up to MAX_OUTPUT_BYTES each and resolves with the first Claude sign-in link on a complete line. */
 function watchSignInLink(child: LoginChild, number: number, ended: Promise<void>, onFound: () => void) {
   const output = { stdout: '', stderr: '' }
+  let linked = false
   let fail: ((error: Error) => void) | undefined
   const link = new Promise<string>((resolve, reject) => {
     fail = reject
@@ -168,8 +169,11 @@ function watchSignInLink(child: LoginChild, number: number, ended: Promise<void>
       child[stream].setEncoding('utf8')
       child[stream].on('data', (chunk) => {
         output[stream] = (output[stream] + chunk).slice(-MAX_OUTPUT_BYTES)
+        // Found once: later output is only kept for the errors.
+        if (linked) return
         const found = signInLink(output[stream])
         if (found === null) return
+        linked = true
         onFound()
         resolve(found)
       })

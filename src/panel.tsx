@@ -39,7 +39,7 @@ import {
   type Tone
 } from 'orca'
 import type { Account, AutoSwitchConfig, LimitKey } from './cswap-json'
-import { isLimit, MODEL_CHOICES, type AccountRef, type AccountsAnswer, type ModelChoice, type Outcome } from './protocol'
+import { accountKey, isLimit, MODEL_CHOICES, type AccountRef, type AccountsAnswer, type ModelChoice, type Outcome } from './protocol'
 import {
   highestTone,
   linesOf,
@@ -84,12 +84,8 @@ function showPosted(next: AccountsAnswer): void {
 
 /** True while a toggle or a switch to another account runs: every switch and Use account button waits for it. */
 const changing = atom(false)
-/** The last change's refusal or error, by the account (keyOf) or limit (limitId) it is about, so the reload after it keeps it. */
+/** The last change's refusal or error, by the account (accountKey) or limit (limitId) it is about, so the reload after it keeps it. */
 const changeError = atom<{ key: string; text: string } | null>(null)
-
-function keyOf(account: Pick<Account, 'email' | 'organizationUuid'>): string {
-  return `${account.email}:${account.organizationUuid}`
-}
 
 /**
  * Runs one change in cswap, whose error shows under `key`, then reloads the list; true when cswap took it. The
@@ -120,11 +116,11 @@ function refOf({ number, email, organizationUuid }: Account): AccountRef {
 const CHANGE_TIMEOUT = { timeoutMs: 120_000 }
 
 async function setOn(account: Account, on: boolean): Promise<void> {
-  await change(keyOf(account), () => plugin.request('cswap.setOn', { ...refOf(account), on }, CHANGE_TIMEOUT))
+  await change(accountKey(account), () => plugin.request('cswap.setOn', { ...refOf(account), on }, CHANGE_TIMEOUT))
 }
 
 async function use(account: Account): Promise<void> {
-  await change(keyOf(account), () => plugin.request('cswap.use', refOf(account), CHANGE_TIMEOUT))
+  await change(accountKey(account), () => plugin.request('cswap.use', refOf(account), CHANGE_TIMEOUT))
 }
 
 /** The Refresh button: a fresh list, without the last change's error. */
@@ -150,7 +146,7 @@ function settleSignIn(sent: SignIn, next: SignIn): void {
 const typedCode = atom('')
 
 async function signInAgain(account: Account): Promise<void> {
-  const key = keyOf(account)
+  const key = accountKey(account)
   const sent: SignIn = { key, running: true, link: null, error: null }
   set(signIn, sent)
   set(typedCode, '')
@@ -181,7 +177,7 @@ async function sendCode(link: string, code: string): Promise<void> {
 
 /** The card's Cancel: the card shows no sign-in at once; the worker stops `cswap login`, whose end it then posts. */
 async function cancelSignIn(account: Account): Promise<void> {
-  const key = keyOf(account)
+  const key = accountKey(account)
   update(signIn, (current) => (current?.key === key ? null : current))
   let error: string | null = null
   try {
@@ -202,7 +198,7 @@ export function setup(ctx: PanelContext): void {
     plugin.on('cswap.loginEnded', (ended) => {
       // Only the card of the account that ended: another card may show its own refusal.
       update(signIn, (current) => {
-        if (current?.key !== keyOf(ended)) return current
+        if (current?.key !== accountKey(ended)) return current
         return ended.ok ? null : { ...current, running: false, link: null, error: ended.error }
       })
       void load()
@@ -286,7 +282,7 @@ function SignInSteps({ account, link }: { account: Account; link: string }) {
 
 function SignInAgain({ account }: { account: Account }) {
   const current = read(signIn)
-  const mine = current?.key === keyOf(account) ? current : null
+  const mine = current?.key === accountKey(account) ? current : null
   return (
     <>
       <Row>
@@ -373,7 +369,7 @@ function CardActions({ account }: { account: Account }) {
           </Button>
         ) : null}
       </Row>
-      {error?.key === keyOf(account) ? (
+      {error?.key === accountKey(account) ? (
         <Text tone="danger" size="sm">
           {error.text}
         </Text>
@@ -413,7 +409,7 @@ function Body({ current }: { current: AccountsAnswer | null }) {
   if (current.accounts.length === 0) {
     return <EmptyState title="No accounts" description="cswap manages no Claude accounts yet." />
   }
-  return current.accounts.map((account) => <AccountCard key={String(account.number)} account={account} lines={linesOf(account.threshold, current.config)} />)
+  return current.accounts.map((account) => <AccountCard key={accountKey(account)} account={account} lines={linesOf(account.threshold, current.config)} />)
 }
 
 /** The tab on show, `accounts` or `limits`; the panel reopens on it. */
@@ -421,7 +417,7 @@ const view = atom('view', 'accounts', { persist: 'plugin' })
 
 /** What was typed into each limit field, by limitId, until cswap takes it. */
 const typedLimits = atom<Record<string, string>>({})
-/** The account whose own limit the Limits tab edits, by keyOf; null for the active one. */
+/** The account whose own limit the Limits tab edits, by accountKey; null for the active one. */
 const limitAccount = atom<string | null>(null)
 
 /** The field of a global line, or of an account's own. */
@@ -450,7 +446,7 @@ function LimitField({ id, label, description, current, placeholder, save }: Limi
   const pct = limitOf(text)
   const invalid = typed !== undefined && pct === null
   let message = error?.key === id ? error.text : null
-  if (invalid) message = 'Enter a percent from 0 to 100'
+  if (invalid) message = 'Enter a percent from 0 to 100, with at most one decimal'
   const busy = read(changing)
   const submit = (): void => {
     if (!busy && pct !== null && pct !== current) void saveLimit(id, typed, () => save(pct))
@@ -555,11 +551,11 @@ function usageOf(pct: number | null, line: number): string {
 
 function AccountLimits({ current }: { current: AccountsAnswer & { ok: true } }) {
   const chosen = read(limitAccount)
-  const account = current.accounts.find((candidate) => keyOf(candidate) === chosen) ?? current.accounts.find((candidate) => candidate.active) ?? current.accounts[0]
+  const account = current.accounts.find((candidate) => accountKey(candidate) === chosen) ?? current.accounts.find((candidate) => candidate.active) ?? current.accounts[0]
   const rows = current.accounts.map((each) => {
     const lines = linesOf(each.threshold, current.config)
     const cells = { account: `#${each.number} ${each.name}`, fiveHour: usageOf(each.fiveHour.pct, lines.fiveHour), week: usageOf(each.sevenDay.pct, lines.weekly), limit: each.threshold === null ? 'Global' : 'Own' }
-    return { key: keyOf(each), cells }
+    return { key: accountKey(each), cells }
   })
   return (
     <Card title="Account limits" description="Usage and limit per window. Select an account to give it its own limit.">
@@ -574,7 +570,7 @@ function AccountLimits({ current }: { current: AccountsAnswer & { ok: true } }) 
           ]}
           rows={rows}
           selectionMode="single"
-          selected={account === undefined ? [] : [keyOf(account)]}
+          selected={account === undefined ? [] : [accountKey(account)]}
           emptyText="cswap manages no Claude accounts yet."
           onSelectionChange={({ keys }) => set(limitAccount, keys[0] ?? null)}
         />
@@ -593,7 +589,7 @@ function coverage(config: AutoSwitchConfig | null): string {
 
 /** The selected account's own limit and its reset to the global one. */
 function AccountLimit({ account, config }: { account: Account; config: AutoSwitchConfig | null }) {
-  const id = limitId(keyOf(account))
+  const id = limitId(accountKey(account))
   const save = (pct: number | null) => plugin.request('cswap.setAccountLimit', { ...refOf(account), pct }, CHANGE_TIMEOUT)
   const draft = read(typedLimits)[id]
   return (
