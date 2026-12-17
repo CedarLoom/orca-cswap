@@ -13,7 +13,7 @@ const NO_ACCOUNTS = '{"schemaVersion": 1, "activeAccountNumber": null, "accounts
 const CONFIG = autoSwitchConfig(90, null)
 
 /** `threshold`: what `cswap threshold N ...` prints, naming the account it changed. */
-type Output = { status: string; list: string; config: string; switch?: string; threshold?: string }
+type Output = { status: string; list: string | (() => string); config: string; switch?: string; threshold?: string }
 
 /**
  * A worker whose cswap answers from `output`; `poll()` runs one timer tick; `writes` records the commands
@@ -28,7 +28,8 @@ async function start(output: Output, usageThreshold: number | null = 80) {
     login: signIn.begin,
     run: async (query) => {
       queries.push(query)
-      if (query === 'status' || query === 'list' || query === 'config') return output[query]
+      if (query === 'list') return typeof output.list === 'function' ? output.list() : output.list
+      if (query === 'status' || query === 'config') return output[query]
       writes.push(query)
       if (query.startsWith('threshold')) return output.threshold ?? 'Set Account-2 (work@example.com) threshold to 70%.\n'
       return query.startsWith('switch') ? (output.switch ?? '') : `cswap ${query}: done\n`
@@ -358,6 +359,24 @@ void test('notifies again for an account the list found needing a new sign-in, r
   output.status = STATUS_EXPIRED
   await poll()
   output.status = relogin
+  await poll()
+  assert.deepEqual(notified(host), ['Sign in again to personal@example.com', 'Sign in again to personal@example.com'])
+  await mounted.deactivate()
+})
+
+void test('notifies again after a verified sign-in for a date-expired account when background cswap list fails until the next expiry', async () => {
+  const renewed = LIST.replace('"loginExpiresAt": "2026-11-30T09:00:00Z"', '"loginExpiresAt": "2027-01-15T09:00:00Z"')
+  const output: Output = { status: STATUS_EXPIRED, list: LIST, config: CONFIG }
+  const { host, mounted, poll, signIn } = await start(output)
+  await mounted.request('cswap.login', PERSONAL)
+  // The sign-in check reads the renewed list, then background polls fail until the account expires again.
+  let listCalls = 0
+  output.list = () => (++listCalls === 1 ? renewed : 'Usage: cswap [-h]')
+  signIn.end()
+  await settle()
+  await poll()
+  assert.deepEqual(signInPosts(mounted), [{ event: 'cswap.loginEnded', payload: { ok: true, email: 'personal@example.com', organizationUuid: '' } }])
+  output.list = LIST
   await poll()
   assert.deepEqual(notified(host), ['Sign in again to personal@example.com', 'Sign in again to personal@example.com'])
   await mounted.deactivate()

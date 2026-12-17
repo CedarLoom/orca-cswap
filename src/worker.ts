@@ -120,9 +120,13 @@ async function showStatus(orca: OrcaWorkerApi, view: StatusView, expired: readon
   })
 }
 
+function signInKey(key: string): string {
+  return `signin:${key}`
+}
+
 /** Notifies once when an account's login starts needing `cswap login`, and again only after it was renewed. */
 async function notifySignIn(orca: OrcaWorkerApi, account: Account): Promise<void> {
-  const key = `signin:${accountKey(account)}`
+  const key = signInKey(accountKey(account))
   const wasExpired = (await orca.storage.get(key)) === true
   if (account.loginExpired && !wasExpired) {
     await orca.host.call('notifications.show', {
@@ -199,6 +203,25 @@ function sameAccount(a: Pick<Account, 'email' | 'organizationUuid'>, b: Pick<Acc
  */
 function listedFacts(account: Account): { threshold: number | null; expiredByDate: boolean } {
   return { threshold: account.threshold, expiredByDate: account.loginExpired && account.usageStatus !== 'relogin_required' }
+}
+
+/**
+ * Clears the cached date-expiry flag and stored sign-in marker for accounts whose sign-in was verified
+ * renewed outside the poll, so a later expiry still notifies even if background list reads keep failing.
+ * Runs inside the poll queue so an earlier in-flight poll cannot raise a duplicate notice for the old expiry.
+ */
+async function clearRenewed(orca: OrcaWorkerApi, lastListed: Listed, renewed: Set<string>): Promise<void> {
+  if (renewed.size === 0) return
+  await settleNotices(
+    orca,
+    [...renewed].map(async (key) => {
+      const previous = lastListed.get(key)
+      if (previous !== undefined) lastListed.set(key, { ...previous, expiredByDate: false })
+      const storageKey = signInKey(key)
+      if ((await orca.storage.get(storageKey)) === true) await orca.storage.set(storageKey, false)
+      renewed.delete(key)
+    })
+  )
 }
 
 function statusAccounts(active: ActiveAccount, lastListed: Listed): Account[] {
@@ -468,7 +491,7 @@ function handleSignInSteps(orca: OrcaWorkerApi, running: () => SignIn | null): v
  * Answers the panel's sign-in requests, one `cswap login` at a time as cswap allows; returns what stops the
  * running one on deactivate, after which a sign-in's end runs no cswap, posts nothing and starts no poll.
  */
-function handleSignIn(orca: OrcaWorkerApi, deps: WorkerDeps, poll: () => Promise<void>): () => void {
+function handleSignIn(orca: OrcaWorkerApi, deps: WorkerDeps, poll: () => Promise<void>, onRenewed: (key: string) => void): () => void {
   let current: SignIn | null = null
   let stopped = false
   const begin = (ref: AccountRef): SignIn => {
@@ -482,6 +505,7 @@ function handleSignIn(orca: OrcaWorkerApi, deps: WorkerDeps, poll: () => Promise
       const outcome = await finishLogin(deps, ref, login, () => stopped)
       end()
       if (outcome === null || stopped) return
+      if (outcome.ok) onRenewed(signIn.key)
       orca.panels.post('cswap.loginEnded', { ...outcome, email: ref.email, organizationUuid: ref.organizationUuid })
       void poll()
     }, end)
@@ -515,6 +539,7 @@ export function createWorker(deps: WorkerDeps) {
     activate: async (orca: OrcaWorkerApi): Promise<void> => {
       const readConfig = configReader(orca, deps.run)
       const lastListed: Listed = new Map()
+      const renewed = new Set<string>()
       orca.panels.handle('cswap.accounts', () => listAccounts(orca, deps, readConfig))
       // One refresh at a time: a toggle's refresh and the timer's must not cross, or the older reading lands last.
       // At most one waits; it reads cswap when it starts, so later calls share it.
@@ -524,15 +549,19 @@ export function createWorker(deps: WorkerDeps) {
         if (waiting || deactivated) return polling
         waiting = true
         polling = polling
-          .then(() => {
+          .then(async () => {
             waiting = false
-            return deactivated ? undefined : refreshStatus(orca, deps, readConfig, lastListed)
+            if (deactivated) return
+            await clearRenewed(orca, lastListed, renewed)
+            if (!deactivated) await refreshStatus(orca, deps, readConfig, lastListed)
           })
           .catch((error: unknown) => orca.log(`Status refresh failed: ${message(error)}`))
         return polling
       }
       handleChanges(orca, deps, poll)
-      stopSignIn = handleSignIn(orca, deps, poll)
+      stopSignIn = handleSignIn(orca, deps, poll, (key) => {
+        renewed.add(key)
+      })
       stop = deps.every(POLL_MS, poll)
       await poll()
     },
