@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.1](https://github.com/CedarLoom/orca-cswap/compare/v0.6.0...v0.6.1) (2026-12-17)
+
+
+### Documentation
+
+* add the Sponsor badge to the README ([#91](https://github.com/CedarLoom/orca-cswap/issues/91)) ([488b05f](https://github.com/CedarLoom/orca-cswap/commit/488b05fbbb8d7259ea34e8a0b732601d240c190b))
+
 ## [0.6.0](https://github.com/CedarLoom/orca-cswap/compare/v0.5.2...v0.6.0) (2026-12-16)
 
 
