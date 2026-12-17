@@ -167,17 +167,25 @@ async function alertWindow(orca: OrcaWorkerApi, account: Account, window: NamedW
   if (above !== wasAbove && (alerting || !above)) await orca.storage.set(key, above)
 }
 
+/** Waits for every notification, so one that fails keeps none of the others from showing or writing its marker. */
+async function settleNotices(orca: OrcaWorkerApi, notices: Promise<void>[]): Promise<void> {
+  for (const result of await Promise.allSettled(notices)) {
+    if (result.status === 'rejected') orca.log(`Notification failed: ${message(result.reason)}`)
+  }
+}
+
 /** `inactive`: the listed accounts that are not active, each with its own alert points. */
 async function alertOnCrossing(orca: OrcaWorkerApi, active: ActiveAccount, thresholds: AlertThresholds, inactive: [Account, AlertThresholds][]): Promise<void> {
   const accounts: [Account, AlertThresholds][] = active.kind === 'managed' ? [[active.account, thresholds], ...inactive] : inactive
-  await Promise.all(accounts.flatMap(([account, points]) => windowsOf(account).map((window) => alertWindow(orca, account, window, points))))
+  await settleNotices(orca, accounts.flatMap(([account, points]) => windowsOf(account).map((window) => alertWindow(orca, account, window, points))))
 }
 
 /**
- * Each account's own cswap line at the last good `cswap list`, by e-mail and organization: `cswap status`
- * does not send it, and a failed list must not move the alert points.
+ * Each account's own cswap line and expired sign-in at the last good `cswap list`, by e-mail and organization:
+ * `cswap status` sends neither the line nor `loginExpiresAt`, and a failed list must not move the alert points or
+ * clear a sign-in marker the list set.
  */
-type OwnLines = Map<string, number | null>
+type Listed = Map<string, { threshold: number | null; loginExpired: boolean }>
 
 function accountKey(account: Pick<Account, 'email' | 'organizationUuid'>): string {
   return `${account.email}:${account.organizationUuid}`
@@ -187,7 +195,17 @@ function sameAccount(a: Pick<Account, 'email' | 'organizationUuid'>, b: Pick<Acc
   return a.email === b.email && a.organizationUuid === b.organizationUuid
 }
 
-async function refreshStatus(orca: OrcaWorkerApi, { run, now }: WorkerDeps, readConfig: ConfigReader, ownLines: OwnLines): Promise<void> {
+/**
+ * Without the list, the active account's own `relogin_required` from `cswap status` still warns, and a renewed one
+ * still clears its notified marker; one the last good list found expired keeps it, as the status cannot see `loginExpiresAt`.
+ */
+function statusAccounts(active: ActiveAccount, lastListed: Listed): Account[] {
+  if (active.kind !== 'managed') return []
+  const listedExpired = lastListed.get(accountKey(active.account))?.loginExpired === true
+  return listedExpired && !active.account.loginExpired ? [] : [active.account]
+}
+
+async function refreshStatus(orca: OrcaWorkerApi, { run, now }: WorkerDeps, readConfig: ConfigReader, lastListed: Listed): Promise<void> {
   let active: ActiveAccount
   let override: number | null
   let config: AutoSwitchConfig | null
@@ -203,9 +221,7 @@ async function refreshStatus(orca: OrcaWorkerApi, { run, now }: WorkerDeps, read
   let listError: string | null = null
   let reading: AccountsReading | null = null
   let inactive: [Account, AlertThresholds][] = []
-  // Without the list, the active account's own `relogin_required` from `cswap status` still warns,
-  // and a renewed one still clears its notified marker.
-  let accounts: Account[] = active.kind === 'managed' ? [active.account] : []
+  let accounts = statusAccounts(active, lastListed)
   let expired = accounts.filter((account) => account.loginExpired)
   // The list covers the accounts that are not active, and only it carries `loginExpiresAt`. It runs
   // after the status so one poll starts one cswap process at a time; a panel refresh may still run
@@ -217,7 +233,7 @@ async function refreshStatus(orca: OrcaWorkerApi, { run, now }: WorkerDeps, read
     const fetchedAt = now()
     const listed = parseList(await run('list'), now())
     reading = accountsReading(listed, fetchedAt, override, config)
-    for (const account of listed) ownLines.set(accountKey(account), account.threshold)
+    for (const account of listed) lastListed.set(accountKey(account), { threshold: account.threshold, loginExpired: account.loginExpired })
     // The status account is the active one even when the list, read later, says otherwise.
     const activeKey = active.kind === 'managed' ? accountKey(active.account) : null
     inactive = listed.filter((account) => !account.active && accountKey(account) !== activeKey).map((account) => [account, alertThresholds(linesOf(account.threshold, config), override)])
@@ -227,7 +243,7 @@ async function refreshStatus(orca: OrcaWorkerApi, { run, now }: WorkerDeps, read
     listError = message(error)
   }
   // Before the first good list, cswap's global line stands in for the account's own.
-  const own = active.kind === 'managed' ? (ownLines.get(accountKey(active.account)) ?? null) : null
+  const own = active.kind === 'managed' ? (lastListed.get(accountKey(active.account))?.threshold ?? null) : null
   const thresholds = alertThresholds(linesOf(own, config), override)
   let view = activeView(active, thresholds.lines)
   if (listError !== null) view = { ...view, tooltip: `Sign-ins not checked: ${listError}\n${view.tooltip}` }
@@ -235,7 +251,7 @@ async function refreshStatus(orca: OrcaWorkerApi, { run, now }: WorkerDeps, read
   // Open panels show it without asking; a failed list leaves them on their last one.
   if (reading !== null) orca.panels.post('cswap.accounts', reading)
   await alertOnCrossing(orca, active, thresholds, inactive)
-  await Promise.all(accounts.map((account) => notifySignIn(orca, account)))
+  await settleNotices(orca, accounts.map((account) => notifySignIn(orca, account)))
 }
 
 type AccountsReading = Extract<AccountsAnswer, { ok: true }>
@@ -305,8 +321,8 @@ async function listedAccount({ run, now }: WorkerDeps, ref: AccountRef): Promise
 async function startLogin(deps: WorkerDeps, ref: AccountRef, stopped: () => boolean): Promise<CswapLogin> {
   const account = await listedAccount(deps, ref)
   if (!account.loginExpired) throw new Error(`${account.name} does not need a new sign-in`)
-  // A deactivate during the list: start nothing.
-  if (stopped()) throw new Error('The plugin is stopping')
+  // A deactivate or Cancel during the list: start nothing.
+  if (stopped()) throw new Error('The sign-in stopped before cswap login started')
   return deps.login(account.number)
 }
 
@@ -454,7 +470,7 @@ function handleSignIn(orca: OrcaWorkerApi, deps: WorkerDeps, poll: () => Promise
   let current: SignIn | null = null
   let stopped = false
   const begin = (ref: AccountRef): SignIn => {
-    const signIn = { key: accountKey(ref), started: startLogin(deps, ref, () => stopped), cancelled: false }
+    const signIn: SignIn = { key: accountKey(ref), started: startLogin(deps, ref, () => stopped || signIn.cancelled), cancelled: false }
     current = signIn
     const end = (): void => {
       if (current === signIn) current = null
@@ -491,22 +507,24 @@ function handleSignIn(orca: OrcaWorkerApi, deps: WorkerDeps, poll: () => Promise
 export function createWorker(deps: WorkerDeps) {
   let stop: (() => void) | undefined
   let stopSignIn: (() => void) | undefined
+  // A change's refresh or a queued poll after deactivate runs no cswap and posts nothing.
+  let deactivated = false
   return {
     activate: async (orca: OrcaWorkerApi): Promise<void> => {
       const readConfig = configReader(orca, deps.run)
-      const ownLines: OwnLines = new Map()
+      const lastListed: Listed = new Map()
       orca.panels.handle('cswap.accounts', () => listAccounts(orca, deps, readConfig))
       // One refresh at a time: a toggle's refresh and the timer's must not cross, or the older reading lands last.
       // At most one waits; it reads cswap when it starts, so later calls share it.
       let polling: Promise<void> = Promise.resolve()
       let waiting = false
       const poll = (): Promise<void> => {
-        if (waiting) return polling
+        if (waiting || deactivated) return polling
         waiting = true
         polling = polling
           .then(() => {
             waiting = false
-            return refreshStatus(orca, deps, readConfig, ownLines)
+            return deactivated ? undefined : refreshStatus(orca, deps, readConfig, lastListed)
           })
           .catch((error: unknown) => orca.log(`Status refresh failed: ${message(error)}`))
         return polling
@@ -517,6 +535,7 @@ export function createWorker(deps: WorkerDeps) {
       await poll()
     },
     deactivate: (): void => {
+      deactivated = true
       stop?.()
       stopSignIn?.()
     }

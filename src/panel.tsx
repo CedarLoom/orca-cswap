@@ -91,7 +91,10 @@ function keyOf(account: Pick<Account, 'email' | 'organizationUuid'>): string {
   return `${account.email}:${account.organizationUuid}`
 }
 
-/** Runs one change in cswap, whose error shows under `key`, then reloads the list; true when cswap took it. */
+/**
+ * Runs one change in cswap, whose error shows under `key`, then reloads the list; true when cswap took it. The
+ * controls wait for the reload, so none acts on the list from before the change.
+ */
 async function change(key: string, request: () => Promise<Outcome>): Promise<boolean> {
   set(changing, true)
   set(changeError, null)
@@ -101,11 +104,11 @@ async function change(key: string, request: () => Promise<Outcome>): Promise<boo
     if (!result.ok) error = result.error
   } catch (failure) {
     error = errorText(failure)
-  } finally {
-    set(changing, false)
   }
   if (error !== null) set(changeError, { key, text: error })
+  // load answers its own failure.
   await load()
+  set(changing, false)
   return error === null
 }
 
