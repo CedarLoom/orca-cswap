@@ -555,7 +555,8 @@ export function createWorker(deps: WorkerDeps) {
   let stopSignIn: (() => void) | undefined
   // A change's refresh or a queued poll after deactivate runs no cswap and posts nothing.
   let deactivated = false
-  let refreshes = 0
+  // Numbered from the clock, so a restarted worker's refreshes pass every number an open panel still waits for.
+  let refreshes = deps.now()
   return {
     activate: async (orca: OrcaWorkerApi): Promise<void> => {
       const readConfig = configReader(orca, deps.run)

@@ -65,12 +65,15 @@ function show(next: AccountsAnswer): void {
   update(answer, (current) => (current?.ok === true && next.ok && next.fetchedAt < current.fetchedAt ? current : next))
 }
 
+// The worker runs cswap list and cswap config for it, each up to cswap's 30 s.
+const LIST_TIMEOUT = { timeoutMs: 90_000 }
+
 async function load(): Promise<void> {
   const id = ++loads
   const postedBefore = posted
   let next: AccountsAnswer
   try {
-    next = await plugin.request('cswap.accounts')
+    next = await plugin.request('cswap.accounts', undefined, LIST_TIMEOUT)
   } catch (error) {
     next = { ok: false, error: errorText(error) }
   }

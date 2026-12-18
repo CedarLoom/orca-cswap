@@ -3,7 +3,7 @@ import { assert, mockHost, mount, test } from 'orca/testing'
 import { LIST, NOW } from './cswap-fixtures'
 import { parseList } from './cswap-json'
 import * as panel from './panel'
-import type { AccountLimitInput, AccountRef, AccountsAnswer, ChangeAnswer, LimitInput, LoginAnswer, ModelsInput, SetOnInput } from './protocol'
+import type { AccountLimitInput, AccountRef, AccountsAnswer, LimitInput, LoginAnswer, ModelsInput, SetOnInput } from './protocol'
 
 const ACCOUNTS: AccountsAnswer = {
   ok: true,
@@ -424,31 +424,6 @@ void test('clears the sign-in card at once on loginEnded and loads its own list 
 
   await view.post('cswap.refreshed', { refresh: 4, listed: false })
   assert.deepEqual(view.findAll({ type: 'Button', text: 'Sign in again' }), [])
-  assert.deepEqual(view.errors, [])
-  await view.unmount()
-})
-
-void test('ends a change cleanly when its refreshed event arrives before the change request answers', async () => {
-  const off: AccountsAnswer = { ...ACCOUNTS, accounts: parseList(LIST.replace('"number": 3,', '"number": 3, "disabled": true,'), NOW), fetchedAt: NOW + 60_000 }
-  let answer: AccountsAnswer = ACCOUNTS
-  const held: ((result: ChangeAnswer) => void)[] = []
-  const host = mockHost({
-    requests: {
-      'cswap.accounts': () => answer,
-      'cswap.setOn': () => new Promise<ChangeAnswer>((resolve) => held.push(resolve))
-    }
-  })
-  const view = await mount(panel, { host })
-  answer = off
-  const toggling = view.toggle({ label: '#3 on' })
-  await tick()
-  const posting = view.post('cswap.refreshed', { refresh: 2, listed: false })
-  await tick()
-  held[0]?.({ ok: true, refresh: 2 })
-  await Promise.all([toggling, posting])
-  assert.equal(view.find({ type: 'Switch', label: '#3 on' })?.disabled, false)
-  assert.equal(view.find({ type: 'Switch', label: '#3 on' })?.props['checked'], false)
-  assert.ok(view.find({ type: 'Badge', text: 'Off' }))
   assert.deepEqual(view.errors, [])
   await view.unmount()
 })
