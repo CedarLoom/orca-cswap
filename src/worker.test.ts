@@ -659,6 +659,19 @@ function refreshed(mounted: TestWorker) {
   return mounted.posts.filter((post) => post.event === 'cswap.refreshed').map((post) => post.payload)
 }
 
+void test('posts no list too large for a panel post, and reports its refresh as listing none', async () => {
+  const output = { status: statusManaged(42), list: LIST, config: CONFIG }
+  const { mounted, poll } = await start(output)
+  const list: { accounts: object[] } = JSON.parse(LIST)
+  const lab = list.accounts[2]
+  const more = Array.from({ length: 600 }, (_, index) => ({ ...lab, number: index + 4, email: `lab${index}@example.com` }))
+  output.list = JSON.stringify({ ...list, accounts: [...list.accounts, ...more] })
+  const before = mounted.posts.length
+  await poll()
+  assert.deepEqual(mounted.posts.slice(before), [{ event: 'cswap.refreshed', payload: { refresh: NOW + 2, listed: false } }])
+  await mounted.deactivate()
+})
+
 void test('numbers a restarted worker\'s refreshes past every number of the worker before it', async () => {
   const output = { status: statusManaged(42), list: LIST, config: CONFIG }
   const before = await start(output)

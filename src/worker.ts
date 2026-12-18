@@ -275,13 +275,23 @@ async function refreshStatus(orca: OrcaWorkerApi, { run, now }: WorkerDeps, read
   if (listError !== null) view = { ...view, tooltip: `Sign-ins not checked: ${listError}\n${view.tooltip}` }
   await showStatus(orca, view, expired)
   // Open panels show it without asking; a failed list leaves them on their last one.
-  if (reading !== null) orca.panels.post('cswap.accounts', reading)
+  const posted = postReading(orca, reading)
   await alertOnCrossing(orca, active, thresholds, inactive)
   await settleNotices(orca, accounts.map((account) => notifySignIn(orca, account)))
-  return reading !== null
+  return posted
 }
 
 type AccountsReading = Extract<AccountsAnswer, { ok: true }>
+
+/** The largest post Orca delivers to a panel; it drops a larger one without a word. */
+const MAX_POST_BYTES = 256 * 1024
+
+/** Posts a reading to the open panels; false for none, or one too large to post, which the panel requests itself. */
+function postReading(orca: OrcaWorkerApi, reading: AccountsReading | null): boolean {
+  if (reading === null || Buffer.byteLength(JSON.stringify(reading)) > MAX_POST_BYTES) return false
+  orca.panels.post('cswap.accounts', reading)
+  return true
+}
 
 /** The panel's view of `cswap list`: its alert point is the listed active account's. */
 function accountsReading(accounts: Account[], fetchedAt: number, override: number | null, config: AutoSwitchConfig | null): AccountsReading {
