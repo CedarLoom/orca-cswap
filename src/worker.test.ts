@@ -790,7 +790,7 @@ void test('hands an added key to cswap add-token alone: no cswap argument, log o
   await mounted.deactivate()
 })
 
-void test('signs in a new account with cswap login, and posts ok under the new key only once cswap lists an account it lacked', async () => {
+void test('signs in a new account with cswap login, and posts ok under the new key only once cswap lists an account it lacked or a new login', async () => {
   let list = LIST
   const { mounted, signIn } = await start({ status: statusManaged(42), list: () => list, config: CONFIG })
   assert.deepEqual(await mounted.request('cswap.login', null), { ok: true, link: SIGN_IN_LINK })
@@ -798,7 +798,8 @@ void test('signs in a new account with cswap login, and posts ok under the new k
   assert.equal((await mounted.request('cswap.loginCancel', PERSONAL)).ok, false)
   signIn.end()
   await settle()
-  assert.match(JSON.stringify(signInPosts(mounted)), /"ok":false.*cswap added no account/)
+  assert.equal(signInPosts(mounted).length, 1)
+  assert.match(JSON.stringify(signInPosts(mounted)[0]?.payload), /^\{"ok":false,.*"key":"new"/)
   assert.deepEqual(await mounted.request('cswap.login', null), { ok: true, link: SIGN_IN_LINK })
   // An account cswap lacked before.
   list = LIST.replace('personal@example.com', 'new@example.com')
@@ -806,6 +807,12 @@ void test('signs in a new account with cswap login, and posts ok under the new k
   await settle()
   assert.deepEqual(signIn.started, [null, null])
   assert.deepEqual(signInPosts(mounted).at(-1), { event: 'cswap.loginEnded', payload: { ok: true, key: 'new', refresh: NOW + 3 } })
+  // A new login in a slot cswap had: only its expiry changes.
+  assert.deepEqual(await mounted.request('cswap.login', null), { ok: true, link: SIGN_IN_LINK })
+  list = list.replace('2027-01-15T09:00:00Z', '2027-02-01T09:00:00Z')
+  signIn.end()
+  await settle()
+  assert.deepEqual(signInPosts(mounted).at(-1)?.payload, { ok: true, key: 'new', refresh: NOW + 4 })
   await mounted.deactivate()
 })
 

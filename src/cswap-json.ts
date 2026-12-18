@@ -43,6 +43,8 @@ export type Account = {
   plan: string | null
   /** The stored login needs `cswap login`: cswap says so, or its `loginExpiresAt` has passed. */
   loginExpired: boolean
+  /** When the stored login expires, as cswap prints it; null when it does not say. A new sign-in changes it. */
+  loginExpiresAt: string | null
   /** Held out of auto-rotation with `cswap disable`; cswap sends the flag only when it is set. */
   disabled: boolean
   /** Its own switch line (`cswap threshold`), in place of `autoswitch.threshold`; null on that one. Only `cswap list` sends it. */
@@ -156,6 +158,7 @@ function readAccount(row: JsonObject, active: boolean, now: number): Account {
     scoped: readScoped(usage['scoped']),
     plan: readPlan(row['plan']),
     loginExpired: isLoginExpired(row, usageStatus, now),
+    loginExpiresAt: optional(row['loginExpiresAt'], isString),
     disabled: row['disabled'] === true,
     threshold: optional(row['threshold'], isPercent)
   }

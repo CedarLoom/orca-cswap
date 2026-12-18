@@ -21,6 +21,7 @@ void test('reads the active account from cswap status --json', () => {
       scoped: [{ name: 'Fable', pct: 18, countdown: '3d 14h', clock: 'Sat 08:00', aheadOfPace: false, projectedExhaustionAt: null, willLastToReset: true }],
       plan: null,
       loginExpired: false,
+      loginExpiresAt: null,
       disabled: false,
       threshold: null
     }
@@ -39,6 +40,7 @@ void test('reads the active account from cswap status --json', () => {
       scoped: [],
       plan: null,
       loginExpired: false,
+      loginExpiresAt: null,
       disabled: false,
       threshold: null
     }

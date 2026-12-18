@@ -386,11 +386,12 @@ async function startLogin(deps: WorkerDeps, target: SignInTarget, stopped: () =>
   return deps.login(account.number)
 }
 
-/** Whether `after` holds an account `before` lacked, or one whose expired login is renewed. */
+/** Whether `after` holds an account `before` lacked, or one with a new login: renewed, or expiring at another time. */
 function storedSignIn(before: readonly Account[], after: readonly Account[]): boolean {
+  // shortcut: an add from another button during the sign-in also counts, upgrade once cswap login reports what it stored in JSON.
   return after.some((account) => {
     const was = before.find((old) => sameAccount(old, account))
-    return was === undefined || (was.loginExpired && !account.loginExpired)
+    return was === undefined || (was.loginExpired && !account.loginExpired) || was.loginExpiresAt !== account.loginExpiresAt
   })
 }
 
