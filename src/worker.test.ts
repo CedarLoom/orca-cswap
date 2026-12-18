@@ -12,8 +12,18 @@ const NO_ACCOUNTS = '{"schemaVersion": 1, "activeAccountNumber": null, "accounts
 /** cswap's defaults: auto-switch at 90% of 5 hours, and of a week while no weekly line is set. */
 const CONFIG = autoSwitchConfig(90, null)
 
-/** `threshold`: what `cswap threshold N ...` prints, naming the account it changed. */
-type Output = { status: string | (() => string | Promise<string>); list: string | (() => string); config: string; switch?: string; threshold?: string }
+/** `threshold` and `remove`: what `cswap threshold N ...` and `cswap remove N --yes` print, naming the account they changed; an Error fails it. */
+type Output = { status: string | (() => string | Promise<string>); list: string | (() => string); config: string; switch?: string; threshold?: string; remove?: string | Error }
+
+/** What the fake cswap prints for a command that changes it. */
+function written(query: CswapQuery, output: Output): string {
+  if (query.startsWith('threshold')) return output.threshold ?? 'Set Account-2 (work@example.com) threshold to 70%.\n'
+  if (query.startsWith('remove')) {
+    if (output.remove instanceof Error) throw output.remove
+    return output.remove ?? 'Removed Account-3 (lab@example.com)\n'
+  }
+  return query.startsWith('switch') ? (output.switch ?? '') : `cswap ${query}: done\n`
+}
 
 /**
  * A worker whose cswap answers from `output`; `poll()` runs one timer tick; `writes` records the commands
@@ -24,16 +34,20 @@ async function start(output: Output, usageThreshold: number | null = 80, now = N
   const writes: CswapQuery[] = []
   const queries: CswapQuery[] = []
   const signIn = fakeSignIn()
+  const tokens: string[] = []
   const worker = createWorker({
     login: signIn.begin,
+    addToken: async (token) => {
+      tokens.push(token)
+      if (token === REFUSED_KEY) throw new Error('Error: Token cannot be used')
+    },
     run: async (query) => {
       queries.push(query)
       if (query === 'list') return typeof output.list === 'function' ? output.list() : output.list
       if (query === 'status') return typeof output.status === 'function' ? output.status() : output.status
       if (query === 'config') return output.config
       writes.push(query)
-      if (query.startsWith('threshold')) return output.threshold ?? 'Set Account-2 (work@example.com) threshold to 70%.\n'
-      return query.startsWith('switch') ? (output.switch ?? '') : `cswap ${query}: done\n`
+      return written(query, output)
     },
     every: (_ms, task) => {
       tick = task
@@ -43,18 +57,21 @@ async function start(output: Output, usageThreshold: number | null = 80, now = N
   })
   const host = mockHost({ settings: usageThreshold === null ? {} : { usageThreshold } })
   const mounted = await mountWorker({ default: worker.activate, deactivate: worker.deactivate }, { host })
-  return { host, mounted, writes, queries, signIn, poll: () => tick() }
+  return { host, mounted, writes, queries, signIn, tokens, poll: () => tick() }
 }
+
+/** A key the fake `cswap add-token` refuses. */
+const REFUSED_KEY = 'sk-ant-api03-refused-key-0000'
 
 const SIGN_IN_LINK = 'https://claude.com/cai/oauth/authorize?code=true&state=s1'
 
-/** Stands in for `cswap login N`: `started` records each slot, `typed` each code, `end` ends the latest. */
+/** Stands in for `cswap login N` and `cswap login`: `started` records each slot, null for a new account, `typed` each code, `end` ends the latest. */
 function fakeSignIn() {
-  const started: number[] = []
+  const started: (number | null)[] = []
   const typed: string[] = []
-  const stopped: number[] = []
+  const stopped: (number | null)[] = []
   let finish: ((error?: Error) => void) | undefined
-  const begin = (number: number): CswapLogin => {
+  const begin = (number: number | null): CswapLogin => {
     started.push(number)
     const ended = new Promise<void>((resolve, reject) => {
       finish = (error) => (error === undefined ? resolve() : reject(error))
@@ -365,6 +382,23 @@ void test('notifies again for an account the list found needing a new sign-in, r
   await mounted.deactivate()
 })
 
+void test('notifies again after a new sign-in renewed a date-expired account when background cswap list fails until the next expiry', async () => {
+  const renewed = LIST.replace('"loginExpiresAt": "2026-11-30T09:00:00Z"', '"loginExpiresAt": "2027-01-15T09:00:00Z"')
+  const output: Output = { status: STATUS_EXPIRED, list: LIST, config: CONFIG }
+  const { host, mounted, poll, signIn } = await start(output)
+  await mounted.request('cswap.login', null)
+  let listCalls = 0
+  output.list = () => (++listCalls === 1 ? renewed : 'Usage: cswap [-h]')
+  signIn.end()
+  await settle()
+  await poll()
+  assert.deepEqual(signInPosts(mounted), [{ event: 'cswap.loginEnded', payload: { ok: true, key: 'new', refresh: NOW + 2 } }])
+  output.list = LIST
+  await poll()
+  assert.deepEqual(notified(host), ['Sign in again to personal@example.com', 'Sign in again to personal@example.com'])
+  await mounted.deactivate()
+})
+
 void test('notifies again after a verified sign-in for a date-expired account when background cswap list fails until the next expiry', async () => {
   const renewed = LIST.replace('"loginExpiresAt": "2026-11-30T09:00:00Z"', '"loginExpiresAt": "2027-01-15T09:00:00Z"')
   const output: Output = { status: STATUS_EXPIRED, list: LIST, config: CONFIG }
@@ -376,7 +410,7 @@ void test('notifies again after a verified sign-in for a date-expired account wh
   signIn.end()
   await settle()
   await poll()
-  assert.deepEqual(signInPosts(mounted), [{ event: 'cswap.loginEnded', payload: { ok: true, email: 'personal@example.com', organizationUuid: '', refresh: NOW + 2 } }])
+  assert.deepEqual(signInPosts(mounted), [{ event: 'cswap.loginEnded', payload: { ok: true, key: 'personal@example.com:', refresh: NOW + 2 } }])
   output.list = LIST
   await poll()
   assert.deepEqual(notified(host), ['Sign in again to personal@example.com', 'Sign in again to personal@example.com'])
@@ -539,7 +573,7 @@ void test('signs in again with cswap login N, types the code into it while it ru
   output.list = LIST.replace('2026-11-30T09:00:00Z', '2027-02-01T09:00:00Z')
   signIn.end()
   await settle()
-  assert.deepEqual(signInPosts(mounted), [{ event: 'cswap.loginEnded', payload: { ok: true, email: 'personal@example.com', organizationUuid: '', refresh: NOW + 2 } }])
+  assert.deepEqual(signInPosts(mounted), [{ event: 'cswap.loginEnded', payload: { ok: true, key: 'personal@example.com:', refresh: NOW + 2 } }])
   assert.deepEqual(await mounted.request('cswap.loginCode', { code: 'abc#123' }), { ok: false, error: 'No sign-in is running' })
   await mounted.deactivate()
 })
@@ -721,13 +755,13 @@ void test('posts loginEnded with its queued refresh number before that refresh f
   signIn.end()
   await settle()
   assert.deepEqual(mounted.posts.slice(before), [
-    { event: 'cswap.loginEnded', payload: { ok: true, email: 'personal@example.com', organizationUuid: '', refresh: NOW + 2 } }
+    { event: 'cswap.loginEnded', payload: { ok: true, key: 'personal@example.com:', refresh: NOW + 2 } }
   ])
   held[0]?.(statusManaged(42))
   await settle()
   const after = mounted.posts.slice(before).map((post) => (post.event === 'cswap.accounts' ? post.event : post))
   assert.deepEqual(after, [
-    { event: 'cswap.loginEnded', payload: { ok: true, email: 'personal@example.com', organizationUuid: '', refresh: NOW + 2 } },
+    { event: 'cswap.loginEnded', payload: { ok: true, key: 'personal@example.com:', refresh: NOW + 2 } },
     'cswap.accounts',
     { event: 'cswap.refreshed', payload: { refresh: NOW + 2, listed: true } }
   ])
@@ -752,4 +786,69 @@ void test('cancels the running sign-in of the account that asks, and starts no o
   assert.deepEqual(signIn.started, [1, 1])
   assert.deepEqual(await mounted.request('cswap.loginCancel', LAB), { ok: false, error: 'Another account is signing in' })
   await mounted.deactivate()
+})
+
+void test('adds the signed-in account with cswap add and answers with the refresh after it', async () => {
+  const { mounted, writes } = await start({ status: statusManaged(42), list: LIST, config: CONFIG })
+  assert.deepEqual(await mounted.request('cswap.add'), { ok: true, refresh: NOW + 2 })
+  assert.deepEqual(writes, ['add'])
+  await mounted.deactivate()
+})
+
+void test('hands an added key to cswap add-token alone: no cswap argument, log or post holds it, also when cswap refuses it', async () => {
+  const key = 'sk-ant-api03-secret-key-1234'
+  const { mounted, queries, tokens } = await start({ status: statusManaged(42), list: LIST, config: CONFIG })
+  assert.deepEqual(await mounted.request('cswap.addToken', { token: key }), { ok: true, refresh: NOW + 2 })
+  assert.deepEqual(await mounted.request('cswap.addToken', { token: REFUSED_KEY }), { ok: false, error: 'Error: Token cannot be used', refresh: NOW + 3 })
+  await settle()
+  assert.deepEqual(tokens, [key, REFUSED_KEY])
+  const seen = JSON.stringify([queries, mounted.logs, mounted.posts])
+  for (const secret of [key, REFUSED_KEY]) assert.equal(seen.includes(secret), false)
+  await mounted.deactivate()
+})
+
+void test('signs in a new account with cswap login, and posts ok under the new key only once cswap lists an account it lacked or a new login', async () => {
+  let list = LIST
+  const { mounted, signIn } = await start({ status: statusManaged(42), list: () => list, config: CONFIG })
+  assert.deepEqual(await mounted.request('cswap.login', null), { ok: true, link: SIGN_IN_LINK })
+  assert.equal((await mounted.request('cswap.login', PERSONAL)).ok, false)
+  assert.equal((await mounted.request('cswap.loginCancel', PERSONAL)).ok, false)
+  signIn.end()
+  await settle()
+  assert.equal(signInPosts(mounted).length, 1)
+  assert.match(JSON.stringify(signInPosts(mounted)[0]?.payload), /^\{"ok":false,.*"key":"new"/)
+  assert.deepEqual(await mounted.request('cswap.login', null), { ok: true, link: SIGN_IN_LINK })
+  // An account cswap lacked before.
+  list = LIST.replace('personal@example.com', 'new@example.com')
+  signIn.end()
+  await settle()
+  assert.deepEqual(signIn.started, [null, null])
+  assert.deepEqual(signInPosts(mounted).at(-1), { event: 'cswap.loginEnded', payload: { ok: true, key: 'new', refresh: NOW + 3 } })
+  // A new login in a slot cswap had: only its expiry changes.
+  assert.deepEqual(await mounted.request('cswap.login', null), { ok: true, link: SIGN_IN_LINK })
+  list = list.replace('2027-01-15T09:00:00Z', '2027-02-01T09:00:00Z')
+  signIn.end()
+  await settle()
+  assert.deepEqual(signInPosts(mounted).at(-1)?.payload, { ok: true, key: 'new', refresh: NOW + 4 })
+  await mounted.deactivate()
+})
+
+void test('removes an account that is not active with cswap remove N --yes, and refuses the active one or one no longer at that slot', async () => {
+  const { mounted, writes } = await start({ status: statusManaged(42), list: LIST, config: CONFIG })
+  assert.deepEqual(await mounted.request('cswap.remove', LAB), { ok: true, refresh: NOW + 2 })
+  const refused = await Promise.all([WORK, { ...LAB, number: 4 }].map((input) => mounted.request('cswap.remove', input)))
+  assert.deepEqual(refused.map((answer) => answer.ok), [false, false])
+  assert.deepEqual(writes, ['remove 3 --yes'])
+  await mounted.deactivate()
+})
+
+void test('names the terminal command when cswap has no remove --yes, and fails a removal cswap reports for another account', async () => {
+  const old = await start({ status: statusManaged(42), list: LIST, config: CONFIG, remove: new Error('cswap: error: unrecognized arguments: --yes') })
+  const answer = await old.mounted.request('cswap.remove', LAB)
+  assert.equal(answer.ok, false)
+  assert.match(answer.ok ? '' : answer.error, /\bcswap remove 3\b(?! --yes)/)
+  await old.mounted.deactivate()
+  const moved = await start({ status: statusManaged(42), list: LIST, config: CONFIG, remove: 'Removed Account-3 (other@example.com)\n' })
+  assert.equal((await moved.mounted.request('cswap.remove', LAB)).ok, false)
+  await moved.mounted.deactivate()
 })

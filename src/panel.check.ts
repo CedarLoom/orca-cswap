@@ -57,6 +57,10 @@ export default defineCheck({
       })
     }
   },
+  add: {
+    persisted: { plugin: { view: 'add' } },
+    requests: { 'cswap.accounts': () => ({ ok: true, accounts: parseList(LIST, NOW), threshold: 95, config: DEFAULT_CONFIG, fetchedAt: NOW }) }
+  },
   empty: {
     requests: { 'cswap.accounts': () => ({ ok: true, accounts: [], threshold: 95, config: DEFAULT_CONFIG, fetchedAt: NOW }) }
   },

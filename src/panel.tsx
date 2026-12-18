@@ -1,7 +1,8 @@
 // Shows the accounts `cswap list --json` reports, one card each with a gauge per usage window, a
-// switch that turns the account on or off, a Use account button that makes it the active one, and a
-// sign-in button where cswap needs a new sign-in; its Limits tab sets cswap's global switch lines, the
-// model groups it also switches on, and each account's own line. The worker's polls keep it current while it is open.
+// switch that turns the account on or off, a Use account button that makes it the active one, a
+// sign-in button where cswap needs a new sign-in, and a remove button with its confirm;
+// its Limits tab sets cswap's global switch lines, the model groups it also switches on, and each account's
+// own line; its Add tab adds an account by a new sign-in, as the signed-in account, or by an API key or setup-token. The worker's polls keep it current while it is open.
 // Orca compiles the JSX when the panel loads.
 import {
   atom,
@@ -39,7 +40,18 @@ import {
   type Tone
 } from 'orca'
 import type { Account, AutoSwitchConfig, LimitKey } from './cswap-json'
-import { accountKey, isLimit, MODEL_CHOICES, type AccountRef, type AccountsAnswer, type ChangeAnswer, type ModelChoice, type RefreshedEvent } from './protocol'
+import {
+  accountKey,
+  isLimit,
+  MODEL_CHOICES,
+  signInTargetKey,
+  type AccountRef,
+  type AccountsAnswer,
+  type ChangeAnswer,
+  type ModelChoice,
+  type RefreshedEvent,
+  type SignInTarget
+} from './protocol'
 import {
   highestTone,
   linesOf,
@@ -204,14 +216,15 @@ function settleSignIn(sent: SignIn, next: SignIn): void {
 /** What the person typed into the code field of the running sign-in. */
 const typedCode = atom('')
 
-async function signInAgain(account: Account): Promise<void> {
-  const key = accountKey(account)
+/** Starts the sign-in of `target`: an account that needs a new sign-in, or null for a new account. */
+async function startSignIn(target: SignInTarget): Promise<void> {
+  const key = signInTargetKey(target)
   const sent: SignIn = { key, running: true, link: null, error: null }
   set(signIn, sent)
   set(typedCode, '')
   try {
     // A cswap list and Claude Code's start come before the link.
-    const result = await plugin.request('cswap.login', refOf(account), { timeoutMs: 120_000 })
+    const result = await plugin.request('cswap.login', target, { timeoutMs: 120_000 })
     settleSignIn(sent, result.ok ? { key, running: true, link: result.link, error: null } : { key, running: false, link: null, error: result.error })
   } catch (error) {
     settleSignIn(sent, { key, running: false, link: null, error: errorText(error) })
@@ -234,13 +247,13 @@ async function sendCode(link: string, code: string): Promise<void> {
   update(signIn, (current) => (id === codes && current?.link === link ? { ...current, error } : current))
 }
 
-/** The card's Cancel: the card shows no sign-in at once; the worker stops `cswap login`, whose end it then posts. */
-async function cancelSignIn(account: Account): Promise<void> {
-  const key = accountKey(account)
+/** Cancel: the sign-in goes from view at once; the worker stops `cswap login`, whose end it then posts. */
+async function cancelSignIn(target: SignInTarget): Promise<void> {
+  const key = signInTargetKey(target)
   update(signIn, (current) => (current?.key === key ? null : current))
   let error: string | null = null
   try {
-    const result = await plugin.request('cswap.loginCancel', refOf(account))
+    const result = await plugin.request('cswap.loginCancel', target)
     if (!result.ok) error = result.error
   } catch (failure) {
     error = errorText(failure)
@@ -258,15 +271,18 @@ export function setup(ctx: PanelContext): void {
     plugin.on('cswap.accounts', showPosted),
     plugin.on('cswap.refreshed', noteRefreshed),
     plugin.on('cswap.loginEnded', (ended) => {
-      // Only the card of the account that ended: another card may show its own refusal.
+      // Only the sign-in that ended: another card may show its own refusal.
       update(signIn, (current) => {
-        if (current?.key !== accountKey(ended)) return current
+        if (current?.key !== ended.key) return current
         return ended.ok ? null : { ...current, running: false, link: null, error: ended.error }
       })
+      if (ended.ok && ended.key === signInTargetKey(null)) set(added, ended.key)
       void followRefresh(ended.refresh, run)
     }),
     {
       dispose: () => {
+        // The key stays no longer than its panel.
+        set(typedToken, '')
         if (run === mountId) {
           mountId++
           resetRefreshes()
@@ -322,21 +338,21 @@ function AccountHeader({ account }: { account: Account }) {
   )
 }
 
-function CancelSignIn({ account }: { account: Account }) {
+function CancelSignIn({ target }: { target: SignInTarget }) {
   return (
-    <Button size="sm" variant="ghost" icon="close" onPress={() => void cancelSignIn(account)}>
+    <Button size="sm" variant="ghost" icon="close" onPress={() => void cancelSignIn(target)}>
       Cancel sign-in
     </Button>
   )
 }
 
-/** The link `cswap login` printed and the field for the code its page shows, sent by Enter or Submit code. */
-function SignInSteps({ account, link }: { account: Account; link: string }) {
+/** The link `cswap login` printed and the field for the code its page shows, sent by Enter or Submit code; `who` signs in. */
+function SignInSteps({ target, who, link }: { target: SignInTarget; who: string; link: string }) {
   const typed = read(typedCode)
   return (
     <Stack gap="xs">
       <Text size="sm">
-        {`Open this link in a browser window where ${account.name} can sign in, a private window if another account is signed in there, then enter the code the page shows.`}
+        {`Open this link in a browser window where ${who} can sign in, a private window if another account is signed in there, then enter the code the page shows.`}
       </Text>
       <Link href={link}>{link}</Link>
       <Input label="Code from the sign-in page" value={typed} onChange={(value) => set(typedCode, value)} onSubmit={(value) => void sendCode(link, value)} />
@@ -344,37 +360,38 @@ function SignInSteps({ account, link }: { account: Account; link: string }) {
         <Button size="sm" variant="solid" icon="check" disabled={typed.trim() === ''} onPress={() => void sendCode(link, typed)}>
           Submit code
         </Button>
-        <CancelSignIn account={account} />
+        <CancelSignIn target={target} />
       </Row>
     </Stack>
   )
 }
 
-function SignInAgain({ account }: { account: Account }) {
+/** A sign-in button and the sign-in it started; `target` null signs in a new account. */
+function SignInButton({ target, who, label }: { target: SignInTarget; who: string; label: string }) {
   const current = read(signIn)
-  const mine = current?.key === accountKey(account) ? current : null
+  const mine = current?.key === signInTargetKey(target) ? current : null
   return (
     <>
       <Row>
-        <Button size="sm" icon="link" disabled={current?.running === true} onPress={() => void signInAgain(account)}>
-          Sign in again
+        <Button size="sm" icon="link" disabled={current?.running === true} onPress={() => void startSignIn(target)}>
+          {label}
         </Button>
       </Row>
-      {mine === null ? null : <SignInProgress account={account} mine={mine} />}
+      {mine === null ? null : <SignInProgress target={target} who={who} mine={mine} />}
     </>
   )
 }
 
-function SignInProgress({ account, mine }: { account: Account; mine: SignIn }) {
+function SignInProgress({ target, who, mine }: { target: SignInTarget; who: string; mine: SignIn }) {
   return (
     <>
       {mine.running && mine.link === null ? (
         <Row gap="sm" align="center">
           <Spinner label="Starting cswap login" />
-          <CancelSignIn account={account} />
+          <CancelSignIn target={target} />
         </Row>
       ) : null}
-      {mine.link === null ? null : <SignInSteps account={account} link={mine.link} />}
+      {mine.link === null ? null : <SignInSteps target={target} who={who} link={mine.link} />}
       {mine.error === null ? null : (
         <Text tone="danger" size="sm">
           {mine.error}
@@ -388,7 +405,7 @@ function LoginNotice({ account }: { account: Account }) {
   if (account.loginExpired) {
     return (
       <Callout tone="danger" icon="warning" title="Login expired">
-        <SignInAgain account={account} />
+        <SignInButton target={refOf(account)} who={account.name} label="Sign in again" />
         <Text size="sm">
           Or run <Code>{`cswap login ${account.number}`}</Code> in a terminal.
         </Text>
@@ -433,18 +450,50 @@ function CardActions({ account }: { account: Account }) {
     <>
       <Row justify="between" align="center" gap="sm" wrap>
         <Switch label={`#${account.number} on`} checked={!account.disabled} disabled={busy} onChange={(on) => void setOn(account, on)} />
-        {usable ? (
-          <Button size="sm" icon="play" disabled={busy} onPress={() => void use(account)}>
-            Use account
-          </Button>
-        ) : null}
+        <Row gap="xs" align="center">
+          {usable ? (
+            <Button size="sm" icon="play" disabled={busy} onPress={() => void use(account)}>
+              Use account
+            </Button>
+          ) : null}
+          {account.active ? null : <IconButton icon="delete" label={`Remove #${account.number}`} variant="ghost" size="sm" disabled={busy} onPress={() => set(removing, accountKey(account))} />}
+        </Row>
       </Row>
       {error?.key === accountKey(account) ? (
         <Text tone="danger" size="sm">
           {error.text}
         </Text>
       ) : null}
+      <RemoveConfirm account={account} />
     </>
+  )
+}
+
+/** The account whose remove button was pressed, by accountKey, until its confirm closes. */
+const removing = atom<string | null>(null)
+
+/** Removes the account once its confirm was pressed; the confirm closes when cswap answered. */
+async function removeAccount(account: Account): Promise<void> {
+  await change(accountKey(account), () => plugin.request('cswap.remove', refOf(account), CHANGE_TIMEOUT))
+  update(removing, (current) => (current === accountKey(account) ? null : current))
+}
+
+/** Remove's confirm, which stands in for cswap's own y/N: `cswap remove N --yes` runs only after it. */
+function RemoveConfirm({ account }: { account: Account }) {
+  const busy = read(changing)
+  if (read(removing) !== accountKey(account)) return null
+  return (
+    <Callout tone="danger" icon="warning" title={`Remove #${account.number} ${account.name}?`}>
+      <Text size="sm">{"cswap deletes the account's stored login and its settings. This cannot be undone."}</Text>
+      <Row gap="sm">
+        <Button size="sm" variant="solid" tone="danger" icon="delete" disabled={busy} onPress={() => void removeAccount(account)}>
+          Remove
+        </Button>
+        <Button size="sm" variant="ghost" icon="close" disabled={busy} onPress={() => set(removing, null)}>
+          Cancel
+        </Button>
+      </Row>
+    </Callout>
   )
 }
 
@@ -482,7 +531,88 @@ function Body({ current }: { current: AccountsAnswer | null }) {
   return current.accounts.map((account) => <AccountCard key={accountKey(account)} account={account} lines={linesOf(account.threshold, current.config)} />)
 }
 
-/** The tab on show, `accounts` or `limits`; the panel reopens on it. */
+/** The change ids of the Add tab's buttons, under which their errors show. */
+const ADD_SIGNED_IN = 'add:signed-in'
+const ADD_TOKEN = 'add:token'
+
+/** What was typed into the key field: memory only, emptied once cswap took it and when the panel closes. */
+const typedToken = atom('')
+/** The Add tab's last add that cswap took, by its change id. */
+const added = atom<string | null>(null)
+
+async function add(id: string, request: () => Promise<ChangeAnswer>): Promise<boolean> {
+  set(added, null)
+  const ok = await change(id, request)
+  if (ok) set(added, id)
+  return ok
+}
+
+async function addToken(token: string): Promise<void> {
+  // Emptied as soon as cswap took the key, before the refresh that follows.
+  const taken = (reply: ChangeAnswer): ChangeAnswer => {
+    if (reply.ok) update(typedToken, (now) => (now === token ? '' : now))
+    return reply
+  }
+  await add(ADD_TOKEN, async () => taken(await plugin.request('cswap.addToken', { token: token.trim() }, CHANGE_TIMEOUT)))
+}
+
+/** The result of the Add tab's last add, last on the tab so nothing moves when it shows. */
+function AddResult() {
+  const error = read(changeError)
+  const done = read(added)
+  if (error?.key === ADD_SIGNED_IN || error?.key === ADD_TOKEN) {
+    return (
+      <Text tone="danger" size="sm">
+        {error.text}
+      </Text>
+    )
+  }
+  return (
+    <Text muted size="sm">
+      {done === null ? 'An added account shows on the Accounts tab.' : 'cswap added the account: it shows on the Accounts tab.'}
+    </Text>
+  )
+}
+
+/** The three ways cswap adds an account; the sign-in, whose steps grow as they come, comes last. */
+function AddAccount() {
+  const running = read(signIn)
+  // While a new sign-in runs, an add would look like the account it stored.
+  const busy = read(changing) || (running?.key === signInTargetKey(null) && running.running)
+  const token = read(typedToken)
+  const submit = (): void => {
+    if (!busy && token.trim() !== '') void addToken(token)
+  }
+  return (
+    <Stack gap="md">
+      <Card title="Signed-in account" description="Adds the account Claude Code is signed in as now (cswap add).">
+        <Row>
+          <Button size="sm" icon="add" disabled={busy} onPress={() => void add(ADD_SIGNED_IN, () => plugin.request('cswap.add', undefined, CHANGE_TIMEOUT))}>
+            Add signed-in account
+          </Button>
+        </Row>
+      </Card>
+      <Card title="API key or setup-token" description="A Console API key (sk-ant-api...) or a token from claude setup-token. The plugin hands it to cswap add-token on its input and keeps no copy.">
+        <Row gap="sm" align="center">
+          <Box grow minWidth={0}>
+            <Input label="API key or setup-token" labelHidden type="password" value={token} placeholder="sk-ant-..." onChange={(value) => set(typedToken, value)} onSubmit={submit} />
+          </Box>
+          <Button size="sm" variant="solid" icon="add" disabled={busy || token.trim() === ''} onPress={submit}>
+            Add key
+          </Button>
+        </Row>
+      </Card>
+      <Card title="New sign-in" description="Signs in to another account in a browser and adds it (cswap login); the active account stays.">
+        <Stack gap="sm">
+          <SignInButton target={null} who="the account to add" label="Sign in to a new account" />
+        </Stack>
+      </Card>
+      <AddResult />
+    </Stack>
+  )
+}
+
+/** The tab on show, `accounts`, `limits` or `add`; the panel reopens on it. */
 const view = atom('view', 'accounts', { persist: 'plugin' })
 
 /** What was typed into each limit field, by limitId, until cswap takes it. */
@@ -710,6 +840,9 @@ export default function Panel() {
         </Tab>
         <Tab value="limits" label="Limits" icon="flag">
           <Limits current={current} />
+        </Tab>
+        <Tab value="add" label="Add" icon="add">
+          <AddAccount />
         </Tab>
       </Tabs>
     </Stack>

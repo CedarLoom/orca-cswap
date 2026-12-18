@@ -3,7 +3,7 @@ import { assert, mockHost, mount, test } from 'orca/testing'
 import { LIST, NOW } from './cswap-fixtures'
 import { parseList } from './cswap-json'
 import * as panel from './panel'
-import type { AccountLimitInput, AccountRef, AccountsAnswer, LimitInput, LoginAnswer, ModelsInput, SetOnInput } from './protocol'
+import type { AccountLimitInput, AccountRef, AccountsAnswer, ChangeAnswer, LimitInput, LoginAnswer, ModelsInput, SetOnInput, SignInTarget, TokenInput } from './protocol'
 
 const ACCOUNTS: AccountsAnswer = {
   ok: true,
@@ -82,7 +82,7 @@ void test('greys out an account that is off, without gauges, and sends a toggle 
 void test('signs in again from the card that needs it: shows the link cswap login printed, sends the code, and shows the account fine once the sign-in ended', async () => {
   const link = 'https://claude.com/cai/oauth/authorize?code=true&state=s1'
   let answer: AccountsAnswer = ACCOUNTS
-  const started: AccountRef[] = []
+  const started: SignInTarget[] = []
   const codes: string[] = []
   const host = mockHost({
     requests: {
@@ -108,7 +108,7 @@ void test('signs in again from the card that needs it: shows the link cswap logi
 
   const renewed = { ...ACCOUNTS, accounts: parseList(LIST.replace('2026-11-30T09:00:00Z', '2027-02-01T09:00:00Z'), NOW), fetchedAt: NOW + 60_000 }
   answer = { ok: false, error: 'panel loaded instead of using worker refresh' }
-  await view.post('cswap.loginEnded', { ok: true, email: 'personal@example.com', organizationUuid: '', refresh: 2 })
+  await view.post('cswap.loginEnded', { ok: true, key: 'personal@example.com:', refresh: 2 })
   assert.deepEqual(view.findAll({ type: 'Link' }), [])
   await view.post('cswap.accounts', renewed)
   await view.post('cswap.refreshed', { refresh: 2, listed: true })
@@ -147,7 +147,7 @@ void test('shows no link from a sign-in answer that arrives after the sign-in en
   const view = await mount(panel, { host })
   const pressing = view.press({ type: 'Button', text: 'Sign in again' })
   await tick()
-  const posting = view.post('cswap.loginEnded', { ok: false, error: 'cswap login 1 exited with 1', email: 'personal@example.com', organizationUuid: '', refresh: 2 })
+  const posting = view.post('cswap.loginEnded', { ok: false, error: 'cswap login 1 exited with 1', key: 'personal@example.com:', refresh: 2 })
   await tick()
   held[0]?.({ ok: true, link: 'https://claude.com/cai/oauth/authorize?code=true&state=s1' })
   await Promise.all([pressing, posting])
@@ -162,7 +162,7 @@ void test('keeps the refusal on the card that asked when the sign-in of another 
   const view = await mount(panel, { host })
   await view.press({ type: 'Button', text: 'Sign in again' })
   // A sign-in this panel did not start, as after a reopen, ends for another account.
-  await view.post('cswap.loginEnded', { ok: false, error: 'The sign-in was stopped before it finished', email: 'lab@example.com', organizationUuid: '', refresh: 2 })
+  await view.post('cswap.loginEnded', { ok: false, error: 'The sign-in was stopped before it finished', key: 'lab@example.com:', refresh: 2 })
   assert.ok(view.find({ text: 'Another sign-in is running: finish it first' }))
   assert.equal(view.find({ text: 'The sign-in was stopped before it finished' }), null)
   await view.unmount()
@@ -233,7 +233,7 @@ void test('keeps the list the worker posts when a refresh that started before it
 
 void test('sends the typed code with Submit code, and Cancel sign-in stops the sign-in and clears the card', async () => {
   const codes: string[] = []
-  const cancelled: AccountRef[] = []
+  const cancelled: SignInTarget[] = []
   const host = mockHost({
     requests: {
       'cswap.accounts': () => ACCOUNTS,
@@ -415,7 +415,7 @@ void test('clears the sign-in card at once on loginEnded and loads its own list 
   assert.equal(view.find({ type: 'Link' })?.props['href'], link)
 
   answer = renewed
-  await view.post('cswap.loginEnded', { ok: true, email: 'personal@example.com', organizationUuid: '', refresh: 4 })
+  await view.post('cswap.loginEnded', { ok: true, key: 'personal@example.com:', refresh: 4 })
   assert.deepEqual(view.findAll({ type: 'Link' }), [])
   assert.equal(view.findAll({ type: 'Button', text: 'Sign in again' }).length, 1)
 
@@ -429,3 +429,96 @@ void test('clears the sign-in card at once on loginEnded and loads its own list 
 })
 
 const WORK_REF = { number: 2, email: 'work@example.com', organizationUuid: '00000000-0000-4000-8000-000000000002' }
+
+void test('removes an account only after its confirm, offers no removal of the active account, and shows the worker refusal on its card', async () => {
+  const sent: AccountRef[] = []
+  const host = mockHost({
+    requests: {
+      'cswap.accounts': () => ACCOUNTS,
+      'cswap.remove': (input) => {
+        sent.push(input)
+        return { ok: false, error: 'Run cswap remove 3 in a terminal', refresh: 2 }
+      }
+    }
+  })
+  const view = await mount(panel, { host })
+  const confirms = (): unknown[] => view.findAll({ type: 'Callout' }).map((callout) => callout.props['title'])
+  // Account 2 of LIST is the active one.
+  assert.equal(view.find({ label: 'Remove #2' }), null)
+  await view.press({ label: 'Remove #3' })
+  assert.deepEqual(confirms(), ['Login expired', 'Remove #3 lab?'])
+  await view.press({ type: 'Button', text: 'Cancel' })
+  assert.deepEqual([confirms(), sent], [['Login expired'], []])
+
+  await view.press({ label: 'Remove #3' })
+  const removing = view.press({ type: 'Button', text: 'Remove' })
+  await tick()
+  await view.post('cswap.refreshed', { refresh: 2, listed: true })
+  await removing
+  assert.deepEqual(sent, [{ number: 3, email: 'lab@example.com', organizationUuid: '' }])
+  assert.deepEqual(confirms(), ['Login expired'])
+  assert.ok(view.find({ text: 'Run cswap remove 3 in a terminal' }))
+  await view.unmount()
+})
+
+void test('adds a key from a masked field, sends it once and empties the field when cswap took it, and keeps it after a refusal', async () => {
+  const key = 'sk-ant-api03-secret-key-1234'
+  const sent: TokenInput[] = []
+  const answers: ChangeAnswer[] = [{ ok: false, error: 'Error: Token cannot be used', refresh: 2 }, { ok: true, refresh: 3 }]
+  const host = mockHost({
+    requests: {
+      'cswap.accounts': () => ACCOUNTS,
+      'cswap.addToken': (input) => {
+        sent.push(input)
+        return answers.shift() ?? { ok: true, refresh: 4 }
+      }
+    }
+  })
+  const view = await mount(panel, { host, persisted: { plugin: { view: 'add' } } })
+  const field = () => view.find({ type: 'Input', label: 'API key or setup-token' })
+  assert.equal(field()?.props['type'], 'password')
+  await view.type({ label: 'API key or setup-token' }, ` ${key} `, { submit: true })
+  await view.post('cswap.refreshed', { refresh: 2, listed: true })
+  assert.ok(view.find({ text: 'Error: Token cannot be used' }))
+  assert.equal(field()?.props['value'], ` ${key} `)
+  await view.press({ type: 'Button', text: 'Add key' })
+  // Empty once cswap took it, before the refresh that follows.
+  assert.equal(field()?.props['value'], '')
+  await view.post('cswap.refreshed', { refresh: 3, listed: true })
+  assert.deepEqual(sent, [{ token: key }, { token: key }])
+  assert.ok(view.find({ text: 'cswap added the account: it shows on the Accounts tab.' }))
+  assert.equal(JSON.stringify(view.summary()).includes(key), false)
+  await view.unmount()
+})
+
+void test('adds the signed-in account and signs in a new account from the Add tab', async () => {
+  const added: unknown[] = []
+  const started: SignInTarget[] = []
+  const host = mockHost({
+    requests: {
+      'cswap.accounts': () => ACCOUNTS,
+      'cswap.add': () => {
+        added.push('add')
+        return { ok: true, refresh: 2 }
+      },
+      'cswap.login': (input) => {
+        started.push(input)
+        return { ok: true, link: 'https://claude.com/cai/oauth/authorize?code=true&state=s1' }
+      }
+    }
+  })
+  const view = await mount(panel, { host, persisted: { plugin: { view: 'add' } } })
+  const adding = view.press({ type: 'Button', text: 'Add signed-in account' })
+  await tick()
+  await view.post('cswap.refreshed', { refresh: 2, listed: true })
+  await adding
+  await view.press({ type: 'Button', text: 'Sign in to a new account' })
+  assert.deepEqual([added, started], [['add'], [null]])
+  assert.ok(view.find({ type: 'Link' }))
+  // An add during the new sign-in would look like the account it stored.
+  assert.equal(view.find({ type: 'Button', text: 'Add signed-in account' })?.props['disabled'], true)
+  await view.post('cswap.loginEnded', { ok: true, key: 'new', refresh: 3 })
+  assert.deepEqual(view.findAll({ type: 'Link' }), [])
+  assert.ok(view.find({ type: 'Text', text: /cswap added the account/ }))
+  await view.unmount()
+})
