@@ -19,7 +19,8 @@ type Output = { status: string | (() => string | Promise<string>); list: string 
  * A worker whose cswap answers from `output`; `poll()` runs one timer tick; `writes` records the commands
  * that change cswap, `queries` every command. `usageThreshold`: the setting, unset when null.
  */
-async function start(output: Output, usageThreshold: number | null = 80, now = NOW) {
+async function start(output: Output, usageThreshold: number | null = 80, options: { now?: number; id?: string; results?: Record<string, unknown> } = {}) {
+  const { now = NOW, id = 'w1', results } = options
   let tick = idle
   const writes: CswapQuery[] = []
   const queries: CswapQuery[] = []
@@ -39,9 +40,10 @@ async function start(output: Output, usageThreshold: number | null = 80, now = N
       tick = task
       return () => {}
     },
-    now: () => now
+    now: () => now,
+    id: () => id
   })
-  const host = mockHost({ settings: usageThreshold === null ? {} : { usageThreshold } })
+  const host = mockHost({ settings: usageThreshold === null ? {} : { usageThreshold }, ...(results === undefined ? {} : { results }) })
   const mounted = await mountWorker({ default: worker.activate, deactivate: worker.deactivate }, { host })
   return { host, mounted, writes, queries, signIn, poll: () => tick() }
 }
@@ -376,7 +378,7 @@ void test('notifies again after a verified sign-in for a date-expired account wh
   signIn.end()
   await settle()
   await poll()
-  assert.deepEqual(signInPosts(mounted), [{ event: 'cswap.loginEnded', payload: { ok: true, email: 'personal@example.com', organizationUuid: '', refresh: NOW + 2 } }])
+  assert.deepEqual(signInPosts(mounted), [{ event: 'cswap.loginEnded', payload: { ok: true, email: 'personal@example.com', organizationUuid: '', worker: 'w1', refresh: 2 } }])
   output.list = LIST
   await poll()
   assert.deepEqual(notified(host), ['Sign in again to personal@example.com', 'Sign in again to personal@example.com'])
@@ -446,7 +448,7 @@ void test('answers the panel with the accounts cswap lists, the threshold and th
 
 void test('switches the active account off by switching away through the rotation first, then disabling it', async () => {
   const { mounted, writes } = await start({ status: statusManaged(42), list: LIST, config: CONFIG, switch: switchResult(3) })
-  assert.deepEqual(await mounted.request('cswap.setOn', { ...WORK, on: false }), { ok: true, refresh: NOW + 2 })
+  assert.deepEqual(await mounted.request('cswap.setOn', { ...WORK, on: false }), { ok: true, worker: 'w1', refresh: 2 })
   assert.deepEqual(writes, ['switch', 'disable 2'])
   await mounted.deactivate()
 })
@@ -477,8 +479,8 @@ void test('refuses to switch off the last account that is on, and an account the
 void test('switches an account on with cswap enable alone, and an account already off off with nothing', async () => {
   const { mounted, writes } = await start({ status: statusManaged(42), list: disabled(LIST), config: CONFIG })
   const personal = { number: 1, email: 'personal@example.com', organizationUuid: '' }
-  assert.deepEqual(await mounted.request('cswap.setOn', { ...personal, on: false }), { ok: true, refresh: NOW + 2 })
-  assert.deepEqual(await mounted.request('cswap.setOn', { ...personal, on: true }), { ok: true, refresh: NOW + 3 })
+  assert.deepEqual(await mounted.request('cswap.setOn', { ...personal, on: false }), { ok: true, worker: 'w1', refresh: 2 })
+  assert.deepEqual(await mounted.request('cswap.setOn', { ...personal, on: true }), { ok: true, worker: 'w1', refresh: 3 })
   assert.deepEqual(writes, ['enable 1'])
   await mounted.deactivate()
 })
@@ -539,7 +541,7 @@ void test('signs in again with cswap login N, types the code into it while it ru
   output.list = LIST.replace('2026-11-30T09:00:00Z', '2027-02-01T09:00:00Z')
   signIn.end()
   await settle()
-  assert.deepEqual(signInPosts(mounted), [{ event: 'cswap.loginEnded', payload: { ok: true, email: 'personal@example.com', organizationUuid: '', refresh: NOW + 2 } }])
+  assert.deepEqual(signInPosts(mounted), [{ event: 'cswap.loginEnded', payload: { ok: true, email: 'personal@example.com', organizationUuid: '', worker: 'w1', refresh: 2 } }])
   assert.deepEqual(await mounted.request('cswap.loginCode', { code: 'abc#123' }), { ok: false, error: 'No sign-in is running' })
   await mounted.deactivate()
 })
@@ -583,7 +585,7 @@ void test('posts at most 500 characters of a sign-in error, however long the lin
   // The error plus the e-mail and the JSON around them.
   const posted = JSON.stringify(signInPosts(mounted)[0]?.payload)
   assert.match(posted, /"ok":false,"error":"Error: xxx/)
-  assert.ok(posted.length <= 600, `posted ${posted.length} characters`)
+  assert.ok(posted.length <= 650, `posted ${posted.length} characters`)
   await mounted.deactivate()
 })
 
@@ -600,7 +602,7 @@ function statusLab(organizationUuid = ''): string {
 
 void test('makes an account that is on and signed in the active one with cswap switch N', async () => {
   const { mounted, writes } = await start({ status: statusLab(), list: LIST, config: CONFIG, switch: switchResult(3) })
-  assert.deepEqual(await mounted.request('cswap.use', LAB), { ok: true, refresh: NOW + 2 })
+  assert.deepEqual(await mounted.request('cswap.use', LAB), { ok: true, worker: 'w1', refresh: 2 })
   assert.deepEqual(writes, ['switch 3'])
   await mounted.deactivate()
 })
@@ -633,7 +635,7 @@ void test('fails a Use account that cswap answered with a switch to another acco
   await mounted.deactivate()
 })
 
-void test('posts the accounts each poll listed to the open panels, then refreshed with whether the list succeeded', async () => {
+void test('posts the accounts each poll listed with its refresh tag, then refreshed, and refreshed alone on failure', async () => {
   const output = { status: statusManaged(42), list: LIST, config: CONFIG }
   const { mounted, poll } = await start(output)
   output.list = 'Usage: cswap [-h]'
@@ -641,15 +643,15 @@ void test('posts the accounts each poll listed to the open panels, then refreshe
   output.status = 'Usage: cswap [-h]'
   await poll()
   const posted = mounted.posts.map((post) =>
-    post.event === 'cswap.accounts' && typeof post.payload === 'object' && post.payload !== null && 'fetchedAt' in post.payload && 'threshold' in post.payload
-      ? { event: post.event, fetchedAt: post.payload.fetchedAt, threshold: post.payload.threshold }
+    post.event === 'cswap.accounts' && typeof post.payload === 'object' && post.payload !== null && 'fetchedAt' in post.payload && 'threshold' in post.payload && 'worker' in post.payload && 'refresh' in post.payload
+      ? { event: post.event, fetchedAt: post.payload.fetchedAt, threshold: post.payload.threshold, worker: post.payload.worker, refresh: post.payload.refresh }
       : { event: post.event, payload: post.payload }
   )
   assert.deepEqual(posted, [
-    { event: 'cswap.accounts', fetchedAt: NOW, threshold: 80 },
-    { event: 'cswap.refreshed', payload: { refresh: NOW + 1, listed: true } },
-    { event: 'cswap.refreshed', payload: { refresh: NOW + 2, listed: false } },
-    { event: 'cswap.refreshed', payload: { refresh: NOW + 3, listed: false } }
+    { event: 'cswap.accounts', fetchedAt: NOW, threshold: 80, worker: 'w1', refresh: 1 },
+    { event: 'cswap.refreshed', payload: { worker: 'w1', refresh: 1 } },
+    { event: 'cswap.refreshed', payload: { worker: 'w1', refresh: 2 } },
+    { event: 'cswap.refreshed', payload: { worker: 'w1', refresh: 3 } }
   ])
   await mounted.deactivate()
 })
@@ -659,16 +661,44 @@ function refreshed(mounted: TestWorker) {
   return mounted.posts.filter((post) => post.event === 'cswap.refreshed').map((post) => post.payload)
 }
 
-void test('numbers a restarted worker\'s refreshes past every number of the worker before it', async () => {
+void test('tags each restarted worker activation with its own id and counts refreshes from 1 even if the clock moved back', async () => {
   const output = { status: statusManaged(42), list: LIST, config: CONFIG }
-  const before = await start(output)
+  const before = await start(output, 80, { id: 'w1', now: NOW })
   await before.poll()
   await before.mounted.deactivate()
-  const after = await start(output, 80, NOW + 60_000)
+  const after = await start(output, 80, { id: 'w2', now: NOW - 60_000 })
   await settle()
-  assert.deepEqual(refreshed(before.mounted), [{ refresh: NOW + 1, listed: true }, { refresh: NOW + 2, listed: true }])
-  assert.deepEqual(refreshed(after.mounted), [{ refresh: NOW + 60_001, listed: true }])
+  assert.deepEqual(refreshed(before.mounted), [{ worker: 'w1', refresh: 1 }, { worker: 'w1', refresh: 2 }])
+  assert.deepEqual(refreshed(after.mounted), [{ worker: 'w2', refresh: 1 }])
   await after.mounted.deactivate()
+})
+
+void test('posts accounts and refreshed before a stalled notification settles', async () => {
+  const held: (() => void)[] = []
+  let hold = false
+  let called = false
+  const output: Output = { status: statusManaged(42), list: LIST, config: CONFIG }
+  const { mounted, poll } = await start(output, 80, {
+    results: {
+      'notifications.show': () => {
+        if (!hold) return { delivered: true }
+        called = true
+        return new Promise<{ delivered: boolean }>((resolve) => held.push(() => resolve({ delivered: true })))
+      }
+    }
+  })
+  hold = true
+  const before = mounted.posts.length
+  output.status = statusManaged(95)
+  const pending = poll()
+  await settle()
+  assert.equal(called, true)
+  const events = mounted.posts.slice(before).map((post) => (post.event === 'cswap.accounts' ? post.event : post))
+  assert.deepEqual(events, ['cswap.accounts', { event: 'cswap.refreshed', payload: { worker: 'w1', refresh: 2 } }])
+  hold = false
+  held.splice(0).forEach((resolve) => resolve())
+  await pending
+  await mounted.deactivate()
 })
 
 void test('answers changes with their queued refresh number without waiting, shares one waiting refresh, and posts accounts before refreshed', async () => {
@@ -679,8 +709,8 @@ void test('answers changes with their queued refresh number without waiting, sha
   output.status = () => new Promise<string>((resolve) => held.push(resolve))
   const inFlight = poll()
   await settle()
-  assert.deepEqual(await mounted.request('cswap.setLimit', { key: 'threshold', pct: 85 }), { ok: true, refresh: NOW + 3 })
-  assert.deepEqual(await mounted.request('cswap.setModels', { models: 'Fable' }), { ok: true, refresh: NOW + 3 })
+  assert.deepEqual(await mounted.request('cswap.setLimit', { key: 'threshold', pct: 85 }), { ok: true, worker: 'w1', refresh: 3 })
+  assert.deepEqual(await mounted.request('cswap.setModels', { models: 'Fable' }), { ok: true, worker: 'w1', refresh: 3 })
   assert.equal((await mounted.request('cswap.setLimit', { key: 'threshold', pct: 101 })).refresh, 0)
   const beforeRelease = mounted.posts.length
   output.status = statusManaged(42)
@@ -690,9 +720,9 @@ void test('answers changes with their queued refresh number without waiting, sha
   const after = mounted.posts.slice(beforeRelease).map((post) => (post.event === 'cswap.accounts' ? post.event : post))
   assert.deepEqual(after, [
     'cswap.accounts',
-    { event: 'cswap.refreshed', payload: { refresh: NOW + 2, listed: true } },
+    { event: 'cswap.refreshed', payload: { worker: 'w1', refresh: 2 } },
     'cswap.accounts',
-    { event: 'cswap.refreshed', payload: { refresh: NOW + 3, listed: true } }
+    { event: 'cswap.refreshed', payload: { worker: 'w1', refresh: 3 } }
   ])
   await mounted.deactivate()
 })
@@ -708,15 +738,15 @@ void test('posts loginEnded with its queued refresh number before that refresh f
   signIn.end()
   await settle()
   assert.deepEqual(mounted.posts.slice(before), [
-    { event: 'cswap.loginEnded', payload: { ok: true, email: 'personal@example.com', organizationUuid: '', refresh: NOW + 2 } }
+    { event: 'cswap.loginEnded', payload: { ok: true, email: 'personal@example.com', organizationUuid: '', worker: 'w1', refresh: 2 } }
   ])
   held[0]?.(statusManaged(42))
   await settle()
   const after = mounted.posts.slice(before).map((post) => (post.event === 'cswap.accounts' ? post.event : post))
   assert.deepEqual(after, [
-    { event: 'cswap.loginEnded', payload: { ok: true, email: 'personal@example.com', organizationUuid: '', refresh: NOW + 2 } },
+    { event: 'cswap.loginEnded', payload: { ok: true, email: 'personal@example.com', organizationUuid: '', worker: 'w1', refresh: 2 } },
     'cswap.accounts',
-    { event: 'cswap.refreshed', payload: { refresh: NOW + 2, listed: true } }
+    { event: 'cswap.refreshed', payload: { worker: 'w1', refresh: 2 } }
   ])
   await mounted.deactivate()
 })

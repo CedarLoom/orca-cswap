@@ -39,7 +39,7 @@ import {
   type Tone
 } from 'orca'
 import type { Account, AutoSwitchConfig, LimitKey } from './cswap-json'
-import { accountKey, isLimit, MODEL_CHOICES, type AccountRef, type AccountsAnswer, type ChangeAnswer, type ModelChoice, type RefreshedEvent } from './protocol'
+import { accountKey, isLimit, MODEL_CHOICES, type AccountRef, type AccountsAnswer, type AccountsEvent, type ChangeAnswer, type ModelChoice, type RefreshedEvent, type RefreshRef } from './protocol'
 import {
   highestTone,
   linesOf,
@@ -80,30 +80,56 @@ async function load(): Promise<void> {
   if (id === loads && (next.ok || posted === postedBefore)) show(next)
 }
 
-function showPosted(next: AccountsAnswer): void {
-  posted++
-  show(next)
-}
+// A poll runs cswap status, config and list, each up to cswap's 30 s.
+const REFRESH_TIMEOUT_MS = LIST_TIMEOUT.timeoutMs
 
-type RefreshWaiter = { target: number; resolve: (active: boolean) => void }
+type WaitResult = 'ready' | 'fallback' | 'closed'
+type RefreshWaiter = { target: number; timer: ReturnType<typeof setTimeout>; resolve: (result: WaitResult) => void }
 /** Counts panel runs, so async work from a closed panel never updates a later one. */
 let mountId = 0
-/** Highest refresh number the worker posted, and highest that also posted `cswap.accounts`. */
+/** Current worker activation; prior ones stay retired so late events cannot rewind or mix counters. */
+let workerId: string | null = null
+let retiredWorkers = new Set<string>()
+/** Highest refresh seen from the current worker, and highest whose `cswap.accounts` actually reached this panel. */
 let refreshed = 0
 let listedRefresh = 0
 let refreshWaiters: RefreshWaiter[] = []
 
-function resetRefreshes(): void {
-  const pending = refreshWaiters
-  refreshWaiters = []
-  refreshed = 0
-  listedRefresh = 0
-  for (const waiter of pending) waiter.resolve(false)
+function settleWaiter(waiter: RefreshWaiter, result: WaitResult): void {
+  clearTimeout(waiter.timer)
+  waiter.resolve(result)
 }
 
-function noteRefreshed(event: RefreshedEvent): void {
-  if (event.refresh > refreshed) refreshed = event.refresh
-  if (event.listed && event.refresh > listedRefresh) listedRefresh = event.refresh
+function resolveWaiters(result: WaitResult): void {
+  const pending = refreshWaiters
+  refreshWaiters = []
+  for (const waiter of pending) settleWaiter(waiter, result)
+}
+
+function resetRefreshes(): void {
+  workerId = null
+  retiredWorkers = new Set()
+  refreshed = 0
+  listedRefresh = 0
+  resolveWaiters('closed')
+}
+
+/** Tracks worker replacement; returns false for a late message from a retired worker. */
+function syncWorker(worker: string): boolean {
+  if (workerId === worker) return true
+  if (retiredWorkers.has(worker)) return false
+  if (workerId !== null) retiredWorkers.add(workerId)
+  workerId = worker
+  refreshed = 0
+  listedRefresh = 0
+  resolveWaiters('fallback')
+  return true
+}
+
+function markRefreshed({ worker, refresh: number }: RefreshRef, listed: boolean): void {
+  if (!syncWorker(worker)) return
+  if (number > refreshed) refreshed = number
+  if (listed && number > listedRefresh) listedRefresh = number
   const ready: RefreshWaiter[] = []
   const remaining: RefreshWaiter[] = []
   for (const waiter of refreshWaiters) {
@@ -111,26 +137,51 @@ function noteRefreshed(event: RefreshedEvent): void {
     else remaining.push(waiter)
   }
   refreshWaiters = remaining
-  for (const waiter of ready) waiter.resolve(true)
+  for (const waiter of ready) settleWaiter(waiter, 'ready')
 }
 
-function waitForRefresh(target: number): Promise<boolean> {
-  if (refreshed >= target) return Promise.resolve(true)
+function showPosted(next: AccountsEvent): void {
+  const { worker, refresh: number, ...reading } = next
+  if (!syncWorker(worker)) return
+  posted++
+  show(reading)
+  markRefreshed({ worker, refresh: number }, true)
+}
+
+function noteRefreshed(event: RefreshedEvent): void {
+  markRefreshed(event, false)
+}
+
+function waitForRefresh(target: number): Promise<WaitResult> {
+  if (refreshed >= target) return Promise.resolve('ready')
   return new Promise((resolve) => {
-    refreshWaiters.push({ target, resolve })
+    const waiter: RefreshWaiter = {
+      target,
+      timer: setTimeout(() => {
+        refreshWaiters = refreshWaiters.filter((entry) => entry !== waiter)
+        resolve('fallback')
+      }, REFRESH_TIMEOUT_MS),
+      resolve
+    }
+    refreshWaiters.push(waiter)
   })
 }
 
-/** Waits for the worker's refresh `target`; loads once if that refresh read no list. False when the panel closed first. */
-async function followRefresh(target: number, run: number): Promise<boolean> {
+/** Waits for the worker's refresh; loads directly if no `cswap.accounts` arrived for it, the worker changed, or it timed out. */
+async function followRefresh({ worker, refresh: target }: RefreshRef, run: number): Promise<boolean> {
   if (target <= 0) return run === mountId
-  if (!(await waitForRefresh(target)) || run !== mountId) return false
-  if (listedRefresh < target) await load()
+  if (!syncWorker(worker)) {
+    await load()
+    return run === mountId
+  }
+  const result = await waitForRefresh(target)
+  if (result === 'closed' || run !== mountId) return false
+  if (result === 'fallback' || workerId !== worker || listedRefresh < target) await load()
   return run === mountId
 }
 
 /** Follows the worker's refresh after a change, or loads directly when the request failed before answering. */
-async function syncAfterChange(target: number | null, run: number): Promise<boolean> {
+async function syncAfterChange(target: RefreshRef | null, run: number): Promise<boolean> {
   if (target === null) {
     await load()
     return run === mountId
@@ -152,11 +203,11 @@ async function change(key: string, request: () => Promise<ChangeAnswer>): Promis
   set(changing, true)
   set(changeError, null)
   let error: string | null = null
-  let target: number | null = null
+  let target: RefreshRef | null = null
   try {
     const result = await request()
     if (!result.ok) error = result.error
-    target = result.refresh
+    target = { worker: result.worker, refresh: result.refresh }
   } catch (failure) {
     error = errorText(failure)
   }
@@ -263,7 +314,7 @@ export function setup(ctx: PanelContext): void {
         if (current?.key !== accountKey(ended)) return current
         return ended.ok ? null : { ...current, running: false, link: null, error: ended.error }
       })
-      void followRefresh(ended.refresh, run)
+      void followRefresh({ worker: ended.worker, refresh: ended.refresh }, run)
     }),
     {
       dispose: () => {

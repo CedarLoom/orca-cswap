@@ -1,9 +1,12 @@
 // `orca plugin test .` runs this in Node with the same runtime and checks Orca uses.
+import { mock } from 'node:test'
 import { assert, mockHost, mount, test } from 'orca/testing'
 import { LIST, NOW } from './cswap-fixtures'
 import { parseList } from './cswap-json'
 import * as panel from './panel'
 import type { AccountLimitInput, AccountRef, AccountsAnswer, LimitInput, LoginAnswer, ModelsInput, SetOnInput } from './protocol'
+
+const W1 = 'w1'
 
 const ACCOUNTS: AccountsAnswer = {
   ok: true,
@@ -54,7 +57,7 @@ void test('greys out an account that is off, without gauges, and sends a toggle 
       'cswap.accounts': () => answer,
       'cswap.setOn': (input) => {
         sent.push(input)
-        return { ok: false, error: 'refused by the worker', refresh: 2 }
+        return { ok: false, error: 'refused by the worker', worker: W1, refresh: 2 }
       }
     }
   })
@@ -70,8 +73,8 @@ void test('greys out an account that is off, without gauges, and sends a toggle 
   )
 
   await view.toggle({ label: '#2 on' })
-  await view.post('cswap.accounts', answer)
-  await view.post('cswap.refreshed', { refresh: 2, listed: true })
+  await view.post('cswap.accounts', { ...answer, worker: W1, refresh: 2 })
+  await view.post('cswap.refreshed', { worker: W1, refresh: 2 })
   assert.deepEqual(sent, [{ number: 2, email: 'work@example.com', organizationUuid: '00000000-0000-4000-8000-000000000002', on: false }])
   // The refusal outlives the refresh of the list that follows the toggle.
   assert.ok(view.find({ text: 'refused by the worker' }))
@@ -108,10 +111,10 @@ void test('signs in again from the card that needs it: shows the link cswap logi
 
   const renewed = { ...ACCOUNTS, accounts: parseList(LIST.replace('2026-11-30T09:00:00Z', '2027-02-01T09:00:00Z'), NOW), fetchedAt: NOW + 60_000 }
   answer = { ok: false, error: 'panel loaded instead of using worker refresh' }
-  await view.post('cswap.loginEnded', { ok: true, email: 'personal@example.com', organizationUuid: '', refresh: 2 })
+  await view.post('cswap.loginEnded', { ok: true, email: 'personal@example.com', organizationUuid: '', worker: W1, refresh: 2 })
   assert.deepEqual(view.findAll({ type: 'Link' }), [])
-  await view.post('cswap.accounts', renewed)
-  await view.post('cswap.refreshed', { refresh: 2, listed: true })
+  await view.post('cswap.accounts', { ...renewed, worker: W1, refresh: 2 })
+  await view.post('cswap.refreshed', { worker: W1, refresh: 2 })
   assert.deepEqual(view.findAll({ type: 'Button', text: 'Sign in again' }), [])
   assert.equal(view.find({ text: /panel loaded instead/ }), null)
   assert.deepEqual(view.errors, [])
@@ -147,7 +150,7 @@ void test('shows no link from a sign-in answer that arrives after the sign-in en
   const view = await mount(panel, { host })
   const pressing = view.press({ type: 'Button', text: 'Sign in again' })
   await tick()
-  const posting = view.post('cswap.loginEnded', { ok: false, error: 'cswap login 1 exited with 1', email: 'personal@example.com', organizationUuid: '', refresh: 2 })
+  const posting = view.post('cswap.loginEnded', { ok: false, error: 'cswap login 1 exited with 1', email: 'personal@example.com', organizationUuid: '', worker: W1, refresh: 2 })
   await tick()
   held[0]?.({ ok: true, link: 'https://claude.com/cai/oauth/authorize?code=true&state=s1' })
   await Promise.all([pressing, posting])
@@ -162,7 +165,7 @@ void test('keeps the refusal on the card that asked when the sign-in of another 
   const view = await mount(panel, { host })
   await view.press({ type: 'Button', text: 'Sign in again' })
   // A sign-in this panel did not start, as after a reopen, ends for another account.
-  await view.post('cswap.loginEnded', { ok: false, error: 'The sign-in was stopped before it finished', email: 'lab@example.com', organizationUuid: '', refresh: 2 })
+  await view.post('cswap.loginEnded', { ok: false, error: 'The sign-in was stopped before it finished', email: 'lab@example.com', organizationUuid: '', worker: W1, refresh: 2 })
   assert.ok(view.find({ text: 'Another sign-in is running: finish it first' }))
   assert.equal(view.find({ text: 'The sign-in was stopped before it finished' }), null)
   await view.unmount()
@@ -175,7 +178,7 @@ void test('offers Use account only on an account that is on, signed in and not a
       'cswap.accounts': () => ACCOUNTS,
       'cswap.use': (input) => {
         sent.push(input)
-        return { ok: false, error: 'cswap did not switch to lab', refresh: 2 }
+        return { ok: false, error: 'cswap did not switch to lab', worker: W1, refresh: 2 }
       }
     }
   })
@@ -183,7 +186,7 @@ void test('offers Use account only on an account that is on, signed in and not a
   // Account 1 of LIST needs a new sign-in and account 2 is active: only account 3 can be used.
   assert.equal(view.findAll({ type: 'Button', text: 'Use account' }).length, 1)
   await view.press({ type: 'Button', text: 'Use account' })
-  await view.post('cswap.refreshed', { refresh: 2, listed: true })
+  await view.post('cswap.refreshed', { worker: W1, refresh: 2 })
   assert.deepEqual(sent, [{ number: 3, email: 'lab@example.com', organizationUuid: '' }])
   assert.ok(view.find({ text: 'cswap did not switch to lab' }))
   assert.deepEqual(view.errors, [])
@@ -205,7 +208,7 @@ void test('shows the list the worker posts, and keeps the list on show while a r
   const refreshing = view.press({ label: 'Refresh usage' })
   await tick()
   assert.equal(view.findAll({ type: 'Progress' }).length, 5)
-  const posting = view.post('cswap.accounts', renewed)
+  const posting = view.post('cswap.accounts', { ...renewed, worker: W1, refresh: 1 })
   await tick()
   assert.deepEqual(view.findAll({ type: 'Button', text: 'Sign in again' }), [])
   // The refresh read cswap before the poll did, and answers after it.
@@ -223,7 +226,7 @@ void test('keeps the list the worker posts when a refresh that started before it
   const view = await mount(panel, { host })
   const refreshing = view.press({ label: 'Refresh usage' })
   await tick()
-  const posting = view.post('cswap.accounts', renewed)
+  const posting = view.post('cswap.accounts', { ...renewed, worker: W1, refresh: 1 })
   await tick()
   held[0]?.({ ok: false, error: 'cswap list timed out' })
   await Promise.all([refreshing, posting])
@@ -274,11 +277,11 @@ void test('sets a global limit and the selected account own limit, refuses a val
       'cswap.accounts': () => answer,
       'cswap.setLimit': (input) => {
         sent.push(input)
-        return { ok: true, refresh: ++refresh }
+        return { ok: true, worker: W1, refresh: ++refresh }
       },
       'cswap.setAccountLimit': (input) => {
         sent.push(input)
-        return input.pct === null ? { ok: true, refresh: ++refresh } : { ok: false, error: 'Error: threshold must be between 40 and 99.9, got 30', refresh: ++refresh }
+        return input.pct === null ? { ok: true, worker: W1, refresh: ++refresh } : { ok: false, error: 'Error: threshold must be between 40 and 99.9, got 30', worker: W1, refresh: ++refresh }
       }
     }
   })
@@ -294,12 +297,12 @@ void test('sets a global limit and the selected account own limit, refuses a val
   const errorOf = (label: string): unknown => view.find({ type: 'Field', label })?.props['error']
   assert.notEqual(errorOf('5-hour limit (%)'), undefined)
   await view.type({ label: '5-hour limit (%)' }, '85', { replace: true, submit: true })
-  await view.post('cswap.refreshed', { refresh: 1, listed: true })
+  await view.post('cswap.refreshed', { worker: W1, refresh: 1 })
   await view.type({ label: 'Own 5-hour limit of #2 (%)' }, '30', { replace: true, submit: true })
-  await view.post('cswap.refreshed', { refresh: 2, listed: true })
+  await view.post('cswap.refreshed', { worker: W1, refresh: 2 })
   assert.equal(errorOf('Own 5-hour limit of #2 (%)'), 'Error: threshold must be between 40 and 99.9, got 30')
   await view.press({ type: 'Button', text: 'Use global limit' })
-  await view.post('cswap.refreshed', { refresh: 3, listed: true })
+  await view.post('cswap.refreshed', { worker: W1, refresh: 3 })
   assert.deepEqual(sent, [
     { key: 'threshold', pct: 85 },
     { ...WORK_REF, pct: 30 },
@@ -319,11 +322,11 @@ void test('sets the model groups cswap also switches on, and puts the weekly lim
       'cswap.accounts': () => answer,
       'cswap.setLimit': (input) => {
         sent.push(input)
-        return { ok: true, refresh: ++refresh }
+        return { ok: true, worker: W1, refresh: ++refresh }
       },
       'cswap.setModels': (input) => {
         sent.push(input)
-        return { ok: true, refresh: ++refresh }
+        return { ok: true, worker: W1, refresh: ++refresh }
       }
     }
   })
@@ -331,11 +334,11 @@ void test('sets the model groups cswap also switches on, and puts the weekly lim
   await view.select({ type: 'Tabs' }, 'limits')
   assert.equal(view.valueOf({ type: 'Select' }), 'Fable')
   await view.select({ type: 'Select' }, 'Fable,Opus')
-  await view.post('cswap.refreshed', { refresh: 1, listed: true })
+  await view.post('cswap.refreshed', { worker: W1, refresh: 1 })
   await view.select({ type: 'Select' }, 'none')
-  await view.post('cswap.refreshed', { refresh: 2, listed: true })
+  await view.post('cswap.refreshed', { worker: W1, refresh: 2 })
   await view.press({ type: 'Button', text: 'Same as 5-hour' })
-  await view.post('cswap.refreshed', { refresh: 3, listed: true })
+  await view.post('cswap.refreshed', { worker: W1, refresh: 3 })
   assert.deepEqual(sent, [{ models: 'Fable,Opus' }, { models: null }, { key: 'weeklyThreshold', pct: null }])
   // A value set in a terminal that no choice covers shows as none of them.
   answer = { ...answer, config: { threshold: 90, weeklyThreshold: 97, models: ['fable', 'sonnet'] } }
@@ -351,7 +354,7 @@ void test('keeps controls off through a stale refreshed event, unlocks on the an
   const host = mockHost({
     requests: {
       'cswap.accounts': () => answer,
-      'cswap.setOn': () => ({ ok: true, refresh: 3 })
+      'cswap.setOn': () => ({ ok: true, worker: W1, refresh: 3 })
     }
   })
   const view = await mount(panel, { host })
@@ -360,39 +363,41 @@ void test('keeps controls off through a stale refreshed event, unlocks on the an
   assert.equal(view.find({ type: 'Switch', label: '#3 on' })?.disabled, true)
   assert.equal(view.find({ label: 'Refresh usage' })?.disabled, true)
 
-  await view.post('cswap.accounts', { ...ACCOUNTS, fetchedAt: NOW + 10_000 })
-  await view.post('cswap.refreshed', { refresh: 2, listed: true })
+  await view.post('cswap.accounts', { ...ACCOUNTS, fetchedAt: NOW + 10_000, worker: W1, refresh: 2 })
+  await view.post('cswap.refreshed', { worker: W1, refresh: 2 })
   assert.equal(view.find({ type: 'Switch', label: '#3 on' })?.disabled, true)
 
+  // Unlocks as soon as the tagged accounts post arrives, without waiting for cswap.refreshed.
   const off = { ...ACCOUNTS, accounts: parseList(LIST.replace('"number": 3,', '"number": 3, "disabled": true,'), NOW), fetchedAt: NOW + 60_000 }
-  await view.post('cswap.accounts', off)
-  await view.post('cswap.refreshed', { refresh: 3, listed: true })
+  await view.post('cswap.accounts', { ...off, worker: W1, refresh: 3 })
   assert.equal(view.find({ type: 'Switch', label: '#3 on' })?.disabled, false)
   assert.equal(view.find({ type: 'Switch', label: '#3 on' })?.props['checked'], false)
   assert.ok(view.find({ type: 'Badge', text: 'Off' }))
   assert.equal(view.find({ text: /panel loaded on its own/ }), null)
+  await view.post('cswap.refreshed', { worker: W1, refresh: 3 })
   assert.deepEqual(view.errors, [])
   await view.unmount()
 })
 
-void test('loads its own list after a change when the worker refresh read no list, even after an earlier refresh posted one', async () => {
+void test('loads its own list after a change when refreshed arrives without a delivered accounts post, even after an earlier one', async () => {
   const off: AccountsAnswer = { ...ACCOUNTS, accounts: parseList(LIST.replace('"number": 3,', '"number": 3, "disabled": true,'), NOW), fetchedAt: NOW + 60_000 }
   let answer: AccountsAnswer = ACCOUNTS
   const host = mockHost({
     requests: {
       'cswap.accounts': () => answer,
-      'cswap.setOn': () => ({ ok: true, refresh: 3 })
+      'cswap.setOn': () => ({ ok: true, worker: W1, refresh: 3 })
     }
   })
   const view = await mount(panel, { host })
   answer = off
   await view.toggle({ label: '#3 on' })
-  await view.post('cswap.accounts', { ...ACCOUNTS, fetchedAt: NOW + 10_000 })
-  await view.post('cswap.refreshed', { refresh: 2, listed: true })
+  await view.post('cswap.accounts', { ...ACCOUNTS, fetchedAt: NOW + 10_000, worker: W1, refresh: 2 })
+  await view.post('cswap.refreshed', { worker: W1, refresh: 2 })
   assert.equal(view.find({ type: 'Switch', label: '#3 on' })?.disabled, true)
   assert.equal(view.find({ type: 'Badge', text: 'Off' }), null)
 
-  await view.post('cswap.refreshed', { refresh: 3, listed: false })
+  // No cswap.accounts for refresh 3 (failed list or post dropped over Orca's limit).
+  await view.post('cswap.refreshed', { worker: W1, refresh: 3 })
   assert.equal(view.find({ type: 'Switch', label: '#3 on' })?.disabled, false)
   assert.equal(view.find({ type: 'Switch', label: '#3 on' })?.props['checked'], false)
   assert.ok(view.find({ type: 'Badge', text: 'Off' }))
@@ -400,7 +405,7 @@ void test('loads its own list after a change when the worker refresh read no lis
   await view.unmount()
 })
 
-void test('clears the sign-in card at once on loginEnded and loads its own list when that refresh read no list', async () => {
+void test('clears the sign-in card at once on loginEnded and loads its own list when that refresh delivered no list', async () => {
   const link = 'https://claude.com/cai/oauth/authorize?code=true&state=s1'
   const renewed: AccountsAnswer = { ...ACCOUNTS, accounts: parseList(LIST.replace('2026-11-30T09:00:00Z', '2027-02-01T09:00:00Z'), NOW), fetchedAt: NOW + 60_000 }
   let answer: AccountsAnswer = ACCOUNTS
@@ -415,17 +420,80 @@ void test('clears the sign-in card at once on loginEnded and loads its own list 
   assert.equal(view.find({ type: 'Link' })?.props['href'], link)
 
   answer = renewed
-  await view.post('cswap.loginEnded', { ok: true, email: 'personal@example.com', organizationUuid: '', refresh: 4 })
+  await view.post('cswap.loginEnded', { ok: true, email: 'personal@example.com', organizationUuid: '', worker: W1, refresh: 4 })
   assert.deepEqual(view.findAll({ type: 'Link' }), [])
   assert.equal(view.findAll({ type: 'Button', text: 'Sign in again' }).length, 1)
 
-  await view.post('cswap.refreshed', { refresh: 3, listed: true })
+  await view.post('cswap.accounts', { ...ACCOUNTS, fetchedAt: NOW + 10_000, worker: W1, refresh: 3 })
+  await view.post('cswap.refreshed', { worker: W1, refresh: 3 })
   assert.equal(view.findAll({ type: 'Button', text: 'Sign in again' }).length, 1)
 
-  await view.post('cswap.refreshed', { refresh: 4, listed: false })
+  await view.post('cswap.refreshed', { worker: W1, refresh: 4 })
   assert.deepEqual(view.findAll({ type: 'Button', text: 'Sign in again' }), [])
   assert.deepEqual(view.errors, [])
   await view.unmount()
+})
+
+void test('falls back to loading when a replacement worker publishes a lower refresh number, and waits for its own lower target', async () => {
+  const off: AccountsAnswer = { ...ACCOUNTS, accounts: parseList(LIST.replace('"number": 3,', '"number": 3, "disabled": true,'), NOW), fetchedAt: NOW + 60_000 }
+  let answer: AccountsAnswer = ACCOUNTS
+  let reply = { ok: true as const, worker: W1, refresh: 5 }
+  const host = mockHost({
+    requests: {
+      'cswap.accounts': () => answer,
+      'cswap.setOn': () => reply
+    }
+  })
+  const view = await mount(panel, { host })
+  await view.post('cswap.accounts', { ...ACCOUNTS, fetchedAt: NOW + 10_000, worker: W1, refresh: 4 })
+  await view.toggle({ label: '#3 on' })
+  assert.equal(view.find({ type: 'Switch', label: '#3 on' })?.disabled, true)
+
+  // Replacement worker w2 starts at refresh 1 (below w1's 4 and pending 5).
+  answer = off
+  await view.post('cswap.refreshed', { worker: 'w2', refresh: 1 })
+  assert.equal(view.find({ type: 'Switch', label: '#3 on' })?.disabled, false)
+  assert.ok(view.find({ type: 'Badge', text: 'Off' }))
+
+  // A new change on w2 with target 2 (still below w1's 4) must wait and ignore a late w1 post.
+  reply = { ok: true, worker: 'w2', refresh: 2 }
+  answer = { ok: false, error: 'panel loaded on its own' }
+  await view.toggle({ label: '#3 on' })
+  assert.equal(view.find({ type: 'Switch', label: '#3 on' })?.disabled, true)
+  await view.post('cswap.accounts', { ...ACCOUNTS, fetchedAt: NOW + 120_000, worker: W1, refresh: 9 })
+  assert.equal(view.find({ type: 'Switch', label: '#3 on' })?.disabled, true)
+  await view.post('cswap.accounts', { ...ACCOUNTS, fetchedAt: NOW + 120_000, worker: 'w2', refresh: 2 })
+  assert.equal(view.find({ type: 'Switch', label: '#3 on' })?.disabled, false)
+  assert.equal(view.find({ text: /panel loaded on its own/ }), null)
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+void test('falls back to loading and unlocks when a refresh never arrives before the timeout', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] })
+  try {
+    const off: AccountsAnswer = { ...ACCOUNTS, accounts: parseList(LIST.replace('"number": 3,', '"number": 3, "disabled": true,'), NOW), fetchedAt: NOW + 60_000 }
+    let answer: AccountsAnswer = ACCOUNTS
+    const host = mockHost({
+      requests: {
+        'cswap.accounts': () => answer,
+        'cswap.setOn': () => ({ ok: true, worker: W1, refresh: 2 })
+      }
+    })
+    const view = await mount(panel, { host })
+    answer = off
+    await view.toggle({ label: '#3 on' })
+    assert.equal(view.find({ type: 'Switch', label: '#3 on' })?.disabled, true)
+
+    mock.timers.tick(90_000)
+    await view.post('cswap.refreshed', { worker: W1, refresh: 1 })
+    assert.equal(view.find({ type: 'Switch', label: '#3 on' })?.disabled, false)
+    assert.ok(view.find({ type: 'Badge', text: 'Off' }))
+    assert.deepEqual(view.errors, [])
+    await view.unmount()
+  } finally {
+    mock.timers.reset()
+  }
 })
 
 const WORK_REF = { number: 2, email: 'work@example.com', organizationUuid: '00000000-0000-4000-8000-000000000002' }

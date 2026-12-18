@@ -44,11 +44,17 @@ export type AccountLimitInput = AccountRef & { pct: number | null }
 
 export type Outcome = { ok: true } | { ok: false; error: string }
 
-/** What a change request answers: `refresh` is the status refresh queued after it, or 0 when none was queued. */
-export type ChangeAnswer = Outcome & { refresh: number }
+/** Identifies one status refresh within a single worker activation; `refresh` is 0 when none was queued. */
+export type RefreshRef = { worker: string; refresh: number }
 
-/** Posted after every status refresh, success or failure: `listed` is true when it first posted `cswap.accounts`. */
-export type RefreshedEvent = { refresh: number; listed: boolean }
+/** A status poll's account list, tagged with the worker activation and refresh that read it. */
+export type AccountsEvent = Extract<AccountsAnswer, { ok: true }> & RefreshRef
+
+/** What a change request answers: the status refresh queued after it, with `refresh` 0 when none was queued. */
+export type ChangeAnswer = Outcome & RefreshRef
+
+/** Posted after every status refresh, success or failure, once its account list was posted (if it read one). */
+export type RefreshedEvent = RefreshRef
 
 /** `link`: the sign-in page `cswap login` printed, to open in a browser where the account can sign in. */
 export type LoginAnswer = { ok: true; link: string } | { ok: false; error: string }
@@ -78,11 +84,11 @@ declare module 'orca' {
     'cswap.loginCancel': { input: AccountRef; output: Outcome }
   }
   interface PluginPanelEvents {
-    /** The accounts each status poll read, about once a minute and after each change. */
-    'cswap.accounts': Extract<AccountsAnswer, { ok: true }>
-    /** Posted after every status refresh, success or failure, with whether it posted `cswap.accounts`. */
+    /** The accounts each status poll read, about once a minute and after each change, tagged with its refresh. */
+    'cswap.accounts': AccountsEvent
+    /** Posted after every status refresh, success or failure; the panel falls back to requesting when it saw no `cswap.accounts` for it. */
     'cswap.refreshed': RefreshedEvent
     /** The running `cswap login` of the account ended: ok once `cswap list` no longer reports it as needing a new sign-in. */
-    'cswap.loginEnded': Outcome & Pick<AccountRef, 'email' | 'organizationUuid'> & { refresh: number }
+    'cswap.loginEnded': Outcome & Pick<AccountRef, 'email' | 'organizationUuid'> & RefreshRef
   }
 }
