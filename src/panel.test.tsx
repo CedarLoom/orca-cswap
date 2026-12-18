@@ -54,7 +54,7 @@ void test('greys out an account that is off, without gauges, and sends a toggle 
       'cswap.accounts': () => answer,
       'cswap.setOn': (input) => {
         sent.push(input)
-        return { ok: false, error: 'refused by the worker' }
+        return { ok: false, error: 'refused by the worker', refresh: 2 }
       }
     }
   })
@@ -70,8 +70,10 @@ void test('greys out an account that is off, without gauges, and sends a toggle 
   )
 
   await view.toggle({ label: '#2 on' })
+  await view.post('cswap.accounts', answer)
+  await view.post('cswap.refreshed', { refresh: 2, listed: true })
   assert.deepEqual(sent, [{ number: 2, email: 'work@example.com', organizationUuid: '00000000-0000-4000-8000-000000000002', on: false }])
-  // The refusal outlives the reload of the list that follows the toggle.
+  // The refusal outlives the refresh of the list that follows the toggle.
   assert.ok(view.find({ text: 'refused by the worker' }))
   assert.deepEqual(view.errors, [])
   await view.unmount()
@@ -104,10 +106,14 @@ void test('signs in again from the card that needs it: shows the link cswap logi
   await view.type({ label: 'Code from the sign-in page' }, ' abc#123 ', { submit: true })
   assert.deepEqual(codes, ['abc#123'])
 
-  answer = { ...ACCOUNTS, accounts: parseList(LIST.replace('2026-11-30T09:00:00Z', '2027-02-01T09:00:00Z'), NOW) }
-  await view.post('cswap.loginEnded', { ok: true, email: 'personal@example.com', organizationUuid: '' })
-  assert.deepEqual(view.findAll({ type: 'Button', text: 'Sign in again' }), [])
+  const renewed = { ...ACCOUNTS, accounts: parseList(LIST.replace('2026-11-30T09:00:00Z', '2027-02-01T09:00:00Z'), NOW), fetchedAt: NOW + 60_000 }
+  answer = { ok: false, error: 'panel loaded instead of using worker refresh' }
+  await view.post('cswap.loginEnded', { ok: true, email: 'personal@example.com', organizationUuid: '', refresh: 2 })
   assert.deepEqual(view.findAll({ type: 'Link' }), [])
+  await view.post('cswap.accounts', renewed)
+  await view.post('cswap.refreshed', { refresh: 2, listed: true })
+  assert.deepEqual(view.findAll({ type: 'Button', text: 'Sign in again' }), [])
+  assert.equal(view.find({ text: /panel loaded instead/ }), null)
   assert.deepEqual(view.errors, [])
   assert.deepEqual(view.refusals, [])
   await view.unmount()
@@ -141,7 +147,7 @@ void test('shows no link from a sign-in answer that arrives after the sign-in en
   const view = await mount(panel, { host })
   const pressing = view.press({ type: 'Button', text: 'Sign in again' })
   await tick()
-  const posting = view.post('cswap.loginEnded', { ok: false, error: 'cswap login 1 exited with 1', email: 'personal@example.com', organizationUuid: '' })
+  const posting = view.post('cswap.loginEnded', { ok: false, error: 'cswap login 1 exited with 1', email: 'personal@example.com', organizationUuid: '', refresh: 2 })
   await tick()
   held[0]?.({ ok: true, link: 'https://claude.com/cai/oauth/authorize?code=true&state=s1' })
   await Promise.all([pressing, posting])
@@ -156,7 +162,7 @@ void test('keeps the refusal on the card that asked when the sign-in of another 
   const view = await mount(panel, { host })
   await view.press({ type: 'Button', text: 'Sign in again' })
   // A sign-in this panel did not start, as after a reopen, ends for another account.
-  await view.post('cswap.loginEnded', { ok: false, error: 'The sign-in was stopped before it finished', email: 'lab@example.com', organizationUuid: '' })
+  await view.post('cswap.loginEnded', { ok: false, error: 'The sign-in was stopped before it finished', email: 'lab@example.com', organizationUuid: '', refresh: 2 })
   assert.ok(view.find({ text: 'Another sign-in is running: finish it first' }))
   assert.equal(view.find({ text: 'The sign-in was stopped before it finished' }), null)
   await view.unmount()
@@ -169,7 +175,7 @@ void test('offers Use account only on an account that is on, signed in and not a
       'cswap.accounts': () => ACCOUNTS,
       'cswap.use': (input) => {
         sent.push(input)
-        return { ok: false, error: 'cswap did not switch to lab' }
+        return { ok: false, error: 'cswap did not switch to lab', refresh: 2 }
       }
     }
   })
@@ -177,6 +183,7 @@ void test('offers Use account only on an account that is on, signed in and not a
   // Account 1 of LIST needs a new sign-in and account 2 is active: only account 3 can be used.
   assert.equal(view.findAll({ type: 'Button', text: 'Use account' }).length, 1)
   await view.press({ type: 'Button', text: 'Use account' })
+  await view.post('cswap.refreshed', { refresh: 2, listed: true })
   assert.deepEqual(sent, [{ number: 3, email: 'lab@example.com', organizationUuid: '' }])
   assert.ok(view.find({ text: 'cswap did not switch to lab' }))
   assert.deepEqual(view.errors, [])
@@ -261,16 +268,17 @@ void test('sets a global limit and the selected account own limit, refuses a val
   // Account 2 of LIST, the active one, has its own 5-hour line of 70.
   const answer: AccountsAnswer = { ...ACCOUNTS, accounts: parseList(LIST.replace('"alias": "work",', '"alias": "work", "threshold": 70,'), NOW) }
   const sent: (LimitInput | AccountLimitInput)[] = []
+  let refresh = 0
   const host = mockHost({
     requests: {
       'cswap.accounts': () => answer,
       'cswap.setLimit': (input) => {
         sent.push(input)
-        return { ok: true }
+        return { ok: true, refresh: ++refresh }
       },
       'cswap.setAccountLimit': (input) => {
         sent.push(input)
-        return input.pct === null ? { ok: true } : { ok: false, error: 'Error: threshold must be between 40 and 99.9, got 30' }
+        return input.pct === null ? { ok: true, refresh: ++refresh } : { ok: false, error: 'Error: threshold must be between 40 and 99.9, got 30', refresh: ++refresh }
       }
     }
   })
@@ -286,9 +294,12 @@ void test('sets a global limit and the selected account own limit, refuses a val
   const errorOf = (label: string): unknown => view.find({ type: 'Field', label })?.props['error']
   assert.notEqual(errorOf('5-hour limit (%)'), undefined)
   await view.type({ label: '5-hour limit (%)' }, '85', { replace: true, submit: true })
+  await view.post('cswap.refreshed', { refresh: 1, listed: true })
   await view.type({ label: 'Own 5-hour limit of #2 (%)' }, '30', { replace: true, submit: true })
+  await view.post('cswap.refreshed', { refresh: 2, listed: true })
   assert.equal(errorOf('Own 5-hour limit of #2 (%)'), 'Error: threshold must be between 40 and 99.9, got 30')
   await view.press({ type: 'Button', text: 'Use global limit' })
+  await view.post('cswap.refreshed', { refresh: 3, listed: true })
   assert.deepEqual(sent, [
     { key: 'threshold', pct: 85 },
     { ...WORK_REF, pct: 30 },
@@ -302,16 +313,17 @@ void test('sets a global limit and the selected account own limit, refuses a val
 void test('sets the model groups cswap also switches on, and puts the weekly limit back to the 5-hour one', async () => {
   let answer: AccountsAnswer = { ...ACCOUNTS, config: { threshold: 90, weeklyThreshold: 97, models: ['fable'] } }
   const sent: (LimitInput | ModelsInput)[] = []
+  let refresh = 0
   const host = mockHost({
     requests: {
       'cswap.accounts': () => answer,
       'cswap.setLimit': (input) => {
         sent.push(input)
-        return { ok: true }
+        return { ok: true, refresh: ++refresh }
       },
       'cswap.setModels': (input) => {
         sent.push(input)
-        return { ok: true }
+        return { ok: true, refresh: ++refresh }
       }
     }
   })
@@ -319,8 +331,11 @@ void test('sets the model groups cswap also switches on, and puts the weekly lim
   await view.select({ type: 'Tabs' }, 'limits')
   assert.equal(view.valueOf({ type: 'Select' }), 'Fable')
   await view.select({ type: 'Select' }, 'Fable,Opus')
+  await view.post('cswap.refreshed', { refresh: 1, listed: true })
   await view.select({ type: 'Select' }, 'none')
+  await view.post('cswap.refreshed', { refresh: 2, listed: true })
   await view.press({ type: 'Button', text: 'Same as 5-hour' })
+  await view.post('cswap.refreshed', { refresh: 3, listed: true })
   assert.deepEqual(sent, [{ models: 'Fable,Opus' }, { models: null }, { key: 'weeklyThreshold', pct: null }])
   // A value set in a terminal that no choice covers shows as none of them.
   answer = { ...answer, config: { threshold: 90, weeklyThreshold: 97, models: ['fable', 'sonnet'] } }
@@ -328,6 +343,88 @@ void test('sets the model groups cswap also switches on, and puts the weekly lim
   assert.equal(view.valueOf({ type: 'Select' }), '')
   assert.deepEqual(view.errors, [])
   assert.deepEqual(view.refusals, [])
+  await view.unmount()
+})
+
+void test('keeps controls off through a stale refreshed event, unlocks on the answered refresh, and uses the posted list without loading its own', async () => {
+  let answer: AccountsAnswer = ACCOUNTS
+  const host = mockHost({
+    requests: {
+      'cswap.accounts': () => answer,
+      'cswap.setOn': () => ({ ok: true, refresh: 3 })
+    }
+  })
+  const view = await mount(panel, { host })
+  answer = { ok: false, error: 'panel loaded on its own' }
+  await view.toggle({ label: '#3 on' })
+  assert.equal(view.find({ type: 'Switch', label: '#3 on' })?.disabled, true)
+  assert.equal(view.find({ label: 'Refresh usage' })?.disabled, true)
+
+  await view.post('cswap.accounts', { ...ACCOUNTS, fetchedAt: NOW + 10_000 })
+  await view.post('cswap.refreshed', { refresh: 2, listed: true })
+  assert.equal(view.find({ type: 'Switch', label: '#3 on' })?.disabled, true)
+
+  const off = { ...ACCOUNTS, accounts: parseList(LIST.replace('"number": 3,', '"number": 3, "disabled": true,'), NOW), fetchedAt: NOW + 60_000 }
+  await view.post('cswap.accounts', off)
+  await view.post('cswap.refreshed', { refresh: 3, listed: true })
+  assert.equal(view.find({ type: 'Switch', label: '#3 on' })?.disabled, false)
+  assert.equal(view.find({ type: 'Switch', label: '#3 on' })?.props['checked'], false)
+  assert.ok(view.find({ type: 'Badge', text: 'Off' }))
+  assert.equal(view.find({ text: /panel loaded on its own/ }), null)
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+void test('loads its own list after a change when the worker refresh read no list, even after an earlier refresh posted one', async () => {
+  const off: AccountsAnswer = { ...ACCOUNTS, accounts: parseList(LIST.replace('"number": 3,', '"number": 3, "disabled": true,'), NOW), fetchedAt: NOW + 60_000 }
+  let answer: AccountsAnswer = ACCOUNTS
+  const host = mockHost({
+    requests: {
+      'cswap.accounts': () => answer,
+      'cswap.setOn': () => ({ ok: true, refresh: 3 })
+    }
+  })
+  const view = await mount(panel, { host })
+  answer = off
+  await view.toggle({ label: '#3 on' })
+  await view.post('cswap.accounts', { ...ACCOUNTS, fetchedAt: NOW + 10_000 })
+  await view.post('cswap.refreshed', { refresh: 2, listed: true })
+  assert.equal(view.find({ type: 'Switch', label: '#3 on' })?.disabled, true)
+  assert.equal(view.find({ type: 'Badge', text: 'Off' }), null)
+
+  await view.post('cswap.refreshed', { refresh: 3, listed: false })
+  assert.equal(view.find({ type: 'Switch', label: '#3 on' })?.disabled, false)
+  assert.equal(view.find({ type: 'Switch', label: '#3 on' })?.props['checked'], false)
+  assert.ok(view.find({ type: 'Badge', text: 'Off' }))
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+void test('clears the sign-in card at once on loginEnded and loads its own list when that refresh read no list', async () => {
+  const link = 'https://claude.com/cai/oauth/authorize?code=true&state=s1'
+  const renewed: AccountsAnswer = { ...ACCOUNTS, accounts: parseList(LIST.replace('2026-11-30T09:00:00Z', '2027-02-01T09:00:00Z'), NOW), fetchedAt: NOW + 60_000 }
+  let answer: AccountsAnswer = ACCOUNTS
+  const host = mockHost({
+    requests: {
+      'cswap.accounts': () => answer,
+      'cswap.login': () => ({ ok: true, link })
+    }
+  })
+  const view = await mount(panel, { host })
+  await view.press({ type: 'Button', text: 'Sign in again' })
+  assert.equal(view.find({ type: 'Link' })?.props['href'], link)
+
+  answer = renewed
+  await view.post('cswap.loginEnded', { ok: true, email: 'personal@example.com', organizationUuid: '', refresh: 4 })
+  assert.deepEqual(view.findAll({ type: 'Link' }), [])
+  assert.equal(view.findAll({ type: 'Button', text: 'Sign in again' }).length, 1)
+
+  await view.post('cswap.refreshed', { refresh: 3, listed: true })
+  assert.equal(view.findAll({ type: 'Button', text: 'Sign in again' }).length, 1)
+
+  await view.post('cswap.refreshed', { refresh: 4, listed: false })
+  assert.deepEqual(view.findAll({ type: 'Button', text: 'Sign in again' }), [])
+  assert.deepEqual(view.errors, [])
   await view.unmount()
 })
 

@@ -39,7 +39,7 @@ import {
   type Tone
 } from 'orca'
 import type { Account, AutoSwitchConfig, LimitKey } from './cswap-json'
-import { accountKey, isLimit, MODEL_CHOICES, type AccountRef, type AccountsAnswer, type ModelChoice, type Outcome } from './protocol'
+import { accountKey, isLimit, MODEL_CHOICES, type AccountRef, type AccountsAnswer, type ChangeAnswer, type ModelChoice, type RefreshedEvent } from './protocol'
 import {
   highestTone,
   linesOf,
@@ -65,12 +65,15 @@ function show(next: AccountsAnswer): void {
   update(answer, (current) => (current?.ok === true && next.ok && next.fetchedAt < current.fetchedAt ? current : next))
 }
 
+// The worker runs cswap list and cswap config for it, each up to cswap's 30 s.
+const LIST_TIMEOUT = { timeoutMs: 90_000 }
+
 async function load(): Promise<void> {
   const id = ++loads
   const postedBefore = posted
   let next: AccountsAnswer
   try {
-    next = await plugin.request('cswap.accounts')
+    next = await plugin.request('cswap.accounts', undefined, LIST_TIMEOUT)
   } catch (error) {
     next = { ok: false, error: errorText(error) }
   }
@@ -82,28 +85,84 @@ function showPosted(next: AccountsAnswer): void {
   show(next)
 }
 
+type RefreshWaiter = { target: number; resolve: (active: boolean) => void }
+/** Counts panel runs, so async work from a closed panel never updates a later one. */
+let mountId = 0
+/** Highest refresh number the worker posted, and highest that also posted `cswap.accounts`. */
+let refreshed = 0
+let listedRefresh = 0
+let refreshWaiters: RefreshWaiter[] = []
+
+function resetRefreshes(): void {
+  const pending = refreshWaiters
+  refreshWaiters = []
+  refreshed = 0
+  listedRefresh = 0
+  for (const waiter of pending) waiter.resolve(false)
+}
+
+function noteRefreshed(event: RefreshedEvent): void {
+  if (event.refresh > refreshed) refreshed = event.refresh
+  if (event.listed && event.refresh > listedRefresh) listedRefresh = event.refresh
+  const ready: RefreshWaiter[] = []
+  const remaining: RefreshWaiter[] = []
+  for (const waiter of refreshWaiters) {
+    if (refreshed >= waiter.target) ready.push(waiter)
+    else remaining.push(waiter)
+  }
+  refreshWaiters = remaining
+  for (const waiter of ready) waiter.resolve(true)
+}
+
+function waitForRefresh(target: number): Promise<boolean> {
+  if (refreshed >= target) return Promise.resolve(true)
+  return new Promise((resolve) => {
+    refreshWaiters.push({ target, resolve })
+  })
+}
+
+/** Waits for the worker's refresh `target`; loads once if that refresh read no list. False when the panel closed first. */
+async function followRefresh(target: number, run: number): Promise<boolean> {
+  if (target <= 0) return run === mountId
+  if (!(await waitForRefresh(target)) || run !== mountId) return false
+  if (listedRefresh < target) await load()
+  return run === mountId
+}
+
+/** Follows the worker's refresh after a change, or loads directly when the request failed before answering. */
+async function syncAfterChange(target: number | null, run: number): Promise<boolean> {
+  if (target === null) {
+    await load()
+    return run === mountId
+  }
+  return followRefresh(target, run)
+}
+
 /** True while a toggle or a switch to another account runs: every switch and Use account button waits for it. */
 const changing = atom(false)
 /** The last change's refusal or error, by the account (accountKey) or limit (limitId) it is about, so the reload after it keeps it. */
 const changeError = atom<{ key: string; text: string } | null>(null)
 
 /**
- * Runs one change in cswap, whose error shows under `key`, then reloads the list; true when cswap took it. The
- * controls wait for the reload, so none acts on the list from before the change.
+ * Runs one change in cswap, whose error shows under `key`, then waits for the worker's refresh after it; true
+ * when cswap took it. The controls wait for the refresh, so none acts on the list from before the change.
  */
-async function change(key: string, request: () => Promise<Outcome>): Promise<boolean> {
+async function change(key: string, request: () => Promise<ChangeAnswer>): Promise<boolean> {
+  const run = mountId
   set(changing, true)
   set(changeError, null)
   let error: string | null = null
+  let target: number | null = null
   try {
     const result = await request()
     if (!result.ok) error = result.error
+    target = result.refresh
   } catch (failure) {
     error = errorText(failure)
   }
+  if (run !== mountId) return false
   if (error !== null) set(changeError, { key, text: error })
-  // load answers its own failure.
-  await load()
+  if (!(await syncAfterChange(target, run))) return false
   set(changing, false)
   return error === null
 }
@@ -191,18 +250,29 @@ async function cancelSignIn(account: Account): Promise<void> {
 }
 
 export function setup(ctx: PanelContext): void {
+  const run = ++mountId
+  resetRefreshes()
   // The worker keeps `cswap login` running until the sign-in ends, then tells the panel.
   ctx.subscriptions.push(
     // Each status poll's list, so an open panel follows cswap without a refresh.
     plugin.on('cswap.accounts', showPosted),
+    plugin.on('cswap.refreshed', noteRefreshed),
     plugin.on('cswap.loginEnded', (ended) => {
       // Only the card of the account that ended: another card may show its own refusal.
       update(signIn, (current) => {
         if (current?.key !== accountKey(ended)) return current
         return ended.ok ? null : { ...current, running: false, link: null, error: ended.error }
       })
-      void load()
-    })
+      void followRefresh(ended.refresh, run)
+    }),
+    {
+      dispose: () => {
+        if (run === mountId) {
+          mountId++
+          resetRefreshes()
+        }
+      }
+    }
   )
   void load()
 }
@@ -432,11 +502,11 @@ function limitOf(text: string): number | null {
 }
 
 /** `draft`: the field's text when sent; a text typed during the save stays. */
-async function saveLimit(id: string, draft: string | undefined, request: () => Promise<Outcome>): Promise<void> {
+async function saveLimit(id: string, draft: string | undefined, request: () => Promise<ChangeAnswer>): Promise<void> {
   if (await change(id, request)) update(typedLimits, ({ [id]: now, ...rest }) => (now === undefined || now === draft ? rest : { ...rest, [id]: now }))
 }
 
-type LimitFieldProps = { id: string; label: string; description: string; current: number | null; placeholder: string; save: (pct: number) => Promise<Outcome> }
+type LimitFieldProps = { id: string; label: string; description: string; current: number | null; placeholder: string; save: (pct: number) => Promise<ChangeAnswer> }
 
 /** A limit field with its Save button; `current`: cswap's value, null when unset, which shows `placeholder`. */
 function LimitField({ id, label, description, current, placeholder, save }: LimitFieldProps) {
@@ -466,7 +536,7 @@ function LimitField({ id, label, description, current, placeholder, save }: Limi
 }
 
 /** Saves a global line in cswap; null unsets the weekly one. */
-function setLimit(key: LimitKey): (pct: number | null) => Promise<Outcome> {
+function setLimit(key: LimitKey): (pct: number | null) => Promise<ChangeAnswer> {
   return (pct) => plugin.request('cswap.setLimit', { key, pct }, CHANGE_TIMEOUT)
 }
 
