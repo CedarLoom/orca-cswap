@@ -437,7 +437,7 @@ void test('removes an account only after its confirm, offers no removal of the a
       'cswap.accounts': () => ACCOUNTS,
       'cswap.remove': (input) => {
         sent.push(input)
-        return { ok: false, error: 'This cswap asks before it removes: run cswap remove 3 in a terminal', refresh: 2 }
+        return { ok: false, error: 'Run cswap remove 3 in a terminal', refresh: 2 }
       }
     }
   })
@@ -457,7 +457,7 @@ void test('removes an account only after its confirm, offers no removal of the a
   await removing
   assert.deepEqual(sent, [{ number: 3, email: 'lab@example.com', organizationUuid: '' }])
   assert.deepEqual(confirms(), ['Login expired'])
-  assert.ok(view.find({ text: 'This cswap asks before it removes: run cswap remove 3 in a terminal' }))
+  assert.ok(view.find({ text: 'Run cswap remove 3 in a terminal' }))
   await view.unmount()
 })
 
@@ -516,5 +516,6 @@ void test('adds the signed-in account and signs in a new account from the Add ta
   assert.ok(view.find({ type: 'Link' }))
   await view.post('cswap.loginEnded', { ok: true, key: 'new', refresh: 3 })
   assert.deepEqual(view.findAll({ type: 'Link' }), [])
+  assert.ok(view.find({ type: 'Text', text: /cswap added the account/ }))
   await view.unmount()
 })

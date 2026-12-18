@@ -370,29 +370,41 @@ async function listedAccount({ run, now }: WorkerDeps, ref: AccountRef): Promise
 
 /**
  * Starts `cswap login N` for an account that needs it: on a healthy one, cswap would replace a working login. A null
- * target starts `cswap login`, which adds the account that signs in, or renews it in its own slot.
+ * target starts `cswap login`, which adds the account that signs in, or renews it in its own slot; the list before it
+ * tells its end whether cswap stored anything.
  */
-async function startLogin(deps: WorkerDeps, target: SignInTarget, stopped: () => boolean): Promise<CswapLogin> {
-  let number: number | null = null
-  if (target !== null) {
-    const account = await listedAccount(deps, target)
-    if (!account.loginExpired) throw new Error(`${account.name} does not need a new sign-in`)
-    // A deactivate or Cancel during the list: start nothing.
+async function startLogin(deps: WorkerDeps, target: SignInTarget, stopped: () => boolean): Promise<StartedLogin> {
+  if (target === null) {
+    const before = parseList(await deps.run('list'), deps.now())
     if (stopped()) throw new Error('The sign-in stopped before cswap login started')
-    number = account.number
+    return { ...deps.login(null), before }
   }
-  return deps.login(number)
+  const account = await listedAccount(deps, target)
+  if (!account.loginExpired) throw new Error(`${account.name} does not need a new sign-in`)
+  // A deactivate or Cancel during the list: start nothing.
+  if (stopped()) throw new Error('The sign-in stopped before cswap login started')
+  return deps.login(account.number)
 }
 
-/**
- * The login ended well only when cswap no longer reports the account as needing a new sign-in, or, for a new account,
- * when cswap exited without error; null once `stopped` after its end.
- */
-async function finishLogin(deps: WorkerDeps, target: SignInTarget, login: CswapLogin, stopped: () => boolean): Promise<Outcome | null> {
+/** Whether `after` holds an account `before` lacked, or one whose expired login is renewed. */
+function storedSignIn(before: readonly Account[], after: readonly Account[]): boolean {
+  return after.some((account) => {
+    const was = before.find((old) => sameAccount(old, account))
+    return was === undefined || (was.loginExpired && !account.loginExpired)
+  })
+}
+
+async function finishLogin(deps: WorkerDeps, target: SignInTarget, login: StartedLogin, stopped: () => boolean): Promise<Outcome | null> {
   try {
     await login.ended
     if (stopped()) return null
-    if (target === null) return { ok: true }
+    if (target === null) {
+      // cswap login exits 0 having stored nothing when the browser signed in the account Claude Code uses.
+      if (!storedSignIn(login.before ?? [], parseList(await deps.run('list'), deps.now()))) {
+        throw new Error('cswap added no account: the browser signed in to one cswap holds or Claude Code uses. Sign in to another one in a private window')
+      }
+      return { ok: true }
+    }
     const account = await listedAccount(deps, target)
     if (account.loginExpired) throw new Error(`cswap still reports that ${account.name} needs a new sign-in`)
     return { ok: true }
@@ -526,7 +538,8 @@ function handleChanges(orca: OrcaWorkerApi, deps: WorkerDeps, queuePoll: () => n
 }
 
 /** `cancelled`: the panel's Cancel stopped it, and it ends once cswap has cleaned up. */
-type SignIn = { key: string; started: Promise<CswapLogin>; cancelled: boolean }
+type StartedLogin = CswapLogin & { before?: readonly Account[] }
+type SignIn = { key: string; started: Promise<StartedLogin>; cancelled: boolean }
 
 function stopLogin(signIn: SignIn): void {
   void signIn.started.then((login) => login.stop(), () => {})

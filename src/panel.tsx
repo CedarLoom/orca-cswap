@@ -276,6 +276,7 @@ export function setup(ctx: PanelContext): void {
         if (current?.key !== ended.key) return current
         return ended.ok ? null : { ...current, running: false, link: null, error: ended.error }
       })
+      if (ended.ok && ended.key === signInTargetKey(null)) set(added, ended.key)
       void followRefresh(ended.refresh, run)
     }),
     {

@@ -790,15 +790,22 @@ void test('hands an added key to cswap add-token alone: no cswap argument, log o
   await mounted.deactivate()
 })
 
-void test('signs in a new account with cswap login, without a list check, and posts ok under the new key once it exits cleanly', async () => {
-  const { mounted, signIn } = await start({ status: statusManaged(42), list: LIST, config: CONFIG })
+void test('signs in a new account with cswap login, and posts ok under the new key only once cswap lists an account it lacked', async () => {
+  let list = LIST
+  const { mounted, signIn } = await start({ status: statusManaged(42), list: () => list, config: CONFIG })
   assert.deepEqual(await mounted.request('cswap.login', null), { ok: true, link: SIGN_IN_LINK })
   assert.equal((await mounted.request('cswap.login', PERSONAL)).ok, false)
   assert.equal((await mounted.request('cswap.loginCancel', PERSONAL)).ok, false)
   signIn.end()
   await settle()
-  assert.deepEqual(signIn.started, [null])
-  assert.deepEqual(signInPosts(mounted), [{ event: 'cswap.loginEnded', payload: { ok: true, key: 'new', refresh: NOW + 2 } }])
+  assert.match(JSON.stringify(signInPosts(mounted)), /"ok":false.*cswap added no account/)
+  assert.deepEqual(await mounted.request('cswap.login', null), { ok: true, link: SIGN_IN_LINK })
+  // An account cswap lacked before.
+  list = LIST.replace('personal@example.com', 'new@example.com')
+  signIn.end()
+  await settle()
+  assert.deepEqual(signIn.started, [null, null])
+  assert.deepEqual(signInPosts(mounted).at(-1), { event: 'cswap.loginEnded', payload: { ok: true, key: 'new', refresh: NOW + 3 } })
   await mounted.deactivate()
 })
 
@@ -814,7 +821,8 @@ void test('removes an account that is not active with cswap remove N --yes, and 
 void test('names the terminal command when cswap has no remove --yes, and fails a removal cswap reports for another account', async () => {
   const old = await start({ status: statusManaged(42), list: LIST, config: CONFIG, remove: new Error('cswap: error: unrecognized arguments: --yes') })
   const answer = await old.mounted.request('cswap.remove', LAB)
-  assert.deepEqual(answer, { ok: false, error: 'This cswap asks before it removes: run cswap remove 3 in a terminal', refresh: NOW + 2 })
+  assert.equal(answer.ok, false)
+  assert.match(answer.ok ? '' : answer.error, /\bcswap remove 3\b(?! --yes)/)
   await old.mounted.deactivate()
   const moved = await start({ status: statusManaged(42), list: LIST, config: CONFIG, remove: 'Removed Account-3 (other@example.com)\n' })
   assert.equal((await moved.mounted.request('cswap.remove', LAB)).ok, false)

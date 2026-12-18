@@ -86,7 +86,7 @@ The panel's **Add** tab adds an account to cswap in one of three ways:
 
 - **Add signed-in account** runs `cswap add`: it adds the account Claude Code is signed in as now, or refreshes its login when cswap has it already.
 - **API key or setup-token**: paste a Console API key (`sk-ant-api...`) or a token from `claude setup-token` into the masked field and press **Add key**. The plugin runs `cswap add-token -` and types the key on its input, so it never shows in a command line. cswap stores it as a new account named `api-key-N@token.local` or `setup-token-N@token.local`. The plugin keeps no copy: the field empties once cswap took the key, and when the panel closes. An error cswap prints shows `<key>` in place of the key.
-- **Sign in to a new account** runs `cswap login`, which prints a sign-in link as **Sign in again** does. Open it in a browser window where the new account can sign in, then enter the code the page shows. The active account stays.
+- **Sign in to a new account** runs `cswap login`, which prints a sign-in link as **Sign in again** does. Open it in a browser window where the new account can sign in, then enter the code the page shows. The active account stays. A browser that signs in the account Claude Code already uses adds nothing, and the plugin says so.
 
 The remove button on an account's card asks you to confirm, then runs `cswap remove N --yes`, which deletes the account's stored login and settings without cswap's own question. The active account has no remove button: switch to another account first. A cswap without `remove --yes` refuses it and removes nothing; the card then names the command to run in a terminal, such as `cswap remove 3`, where cswap asks once more.
 
