@@ -87,6 +87,8 @@ declare module 'orca' {
     'cswap.loginCode': { input: LoginCodeInput; output: Outcome }
     /** Stops the running `cswap login` of the target, which then ends as `cswap.loginEnded`; ok when none runs. */
     'cswap.loginCancel': { input: SignInTarget; output: Outcome }
+    /** Removes an account that is not the active one (`cswap remove N --yes`). */
+    'cswap.remove': { input: AccountRef; output: ChangeAnswer }
     /** Adds the account Claude Code is signed in as (`cswap add`). */
     'cswap.add': { output: ChangeAnswer }
     /** Adds a Console API key or setup-token as an account (`cswap add-token -`, the key on stdin). */

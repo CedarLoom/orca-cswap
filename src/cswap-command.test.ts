@@ -29,15 +29,17 @@ void test('runs exactly cswap status --json, cswap list --json and cswap config 
   ])
 })
 
-void test('runs cswap switch --json, cswap switch N --json, cswap enable N, cswap disable N and cswap add, and fails enable on a non-zero exit', async () => {
+void test('runs cswap switch --json, cswap switch N --json, cswap enable N, cswap disable N, cswap add and cswap remove N --yes, and fails enable on a non-zero exit', async () => {
   const { calls, run } = recordingExecFile()
   await run('add')
+  await run('remove 4 --yes')
   await run('switch')
   await run('switch 3')
   await run('enable 1')
   await run('disable 123456')
   assert.deepEqual(calls, [
     { file: 'cswap', args: ['add'], shell: false },
+    { file: 'cswap', args: ['remove', '4', '--yes'], shell: false },
     { file: 'cswap', args: ['switch', '--json'], shell: false },
     { file: 'cswap', args: ['switch', '3', '--json'], shell: false },
     { file: 'cswap', args: ['enable', '1'], shell: false },
@@ -75,7 +77,7 @@ void test('runs cswap config set and unset for the global lines and the model gr
 
 void test('refuses every other command before anything runs', async () => {
   const { calls, run } = recordingExecFile()
-  const refused = ['switch 1 --force', 'switch personal@example.com', 'switch 0', 'switch 1234567', 'switch --to 1', 'status --json; cswap switch', 'add --slot 1', 'add-token', 'add-token -', 'add-token sk-ant-api03-x', 'login', 'constructor', '', 'enable', 'disable 0', 'enable 01', 'disable 1234567', 'enable 1 --x', 'enable 1\n', 'remove 1', 'config set autoswitch.threshold 101', 'config set autoswitch.threshold 85 --debug', 'config unset autoswitch.threshold', 'config unset autoswitch.strategy', 'config unset autoswitch.model --debug', 'config set autoswitch.model Sonnet', 'config set autoswitch.model Fable,Sonnet', 'config set autoswitch.model fable', 'config set autoswitch.model Fable Opus', 'threshold 2 85 --debug', 'threshold 0 85', 'threshold 2 1e3', 'threshold 2 85.25', 'threshold work 85', 'threshold 2']
+  const refused = ['switch 1 --force', 'switch personal@example.com', 'switch 0', 'switch 1234567', 'switch --to 1', 'status --json; cswap switch', 'add --slot 1', 'add-token', 'add-token -', 'add-token sk-ant-api03-x', 'login', 'constructor', '', 'enable', 'disable 0', 'enable 01', 'disable 1234567', 'enable 1 --x', 'enable 1\n', 'remove 1', 'remove 1 --yes --debug', 'remove lab@example.com --yes', 'remove 0 --yes', 'remove --yes 1', 'config set autoswitch.threshold 101', 'config set autoswitch.threshold 85 --debug', 'config unset autoswitch.threshold', 'config unset autoswitch.strategy', 'config unset autoswitch.model --debug', 'config set autoswitch.model Sonnet', 'config set autoswitch.model Fable,Sonnet', 'config set autoswitch.model fable', 'config set autoswitch.model Fable Opus', 'threshold 2 85 --debug', 'threshold 0 85', 'threshold 2 1e3', 'threshold 2 85.25', 'threshold work 85', 'threshold 2']
   await Promise.all(refused.map((query) => assert.rejects(run(query), /is not an allowed command/)))
   assert.deepEqual(calls, [])
 })
@@ -275,4 +277,9 @@ void test('fails an added key when cswap is not on PATH, and interrupts cswap ad
   clock.advance(30_000)
   await assert.rejects(waiting, /cswap add-token timed out after 30 seconds/)
   assert.deepEqual(stuck.signals, ['SIGINT'])
+})
+
+void test('fails a command with cswap last error line, past the usage line argparse prints before it', async () => {
+  const old = recordingExecFile(Object.assign(new Error('Command failed'), { code: 2 }), '', 'usage: cswap <command> [args] [options]\ncswap: error: unrecognized arguments: --yes\n')
+  await assert.rejects(old.run('remove 3 --yes'), /^Error: cswap: error: unrecognized arguments: --yes$/)
 })

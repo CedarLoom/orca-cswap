@@ -430,23 +430,34 @@ void test('clears the sign-in card at once on loginEnded and loads its own list 
 
 const WORK_REF = { number: 2, email: 'work@example.com', organizationUuid: '00000000-0000-4000-8000-000000000002' }
 
-void test('removes an account only by the cswap command it names after a confirm, and sends cswap nothing', async () => {
-  const host = mockHost({ requests: { 'cswap.accounts': () => ACCOUNTS } })
+void test('removes an account only after its confirm, offers no removal of the active account, and shows the worker refusal on its card', async () => {
+  const sent: AccountRef[] = []
+  const host = mockHost({
+    requests: {
+      'cswap.accounts': () => ACCOUNTS,
+      'cswap.remove': (input) => {
+        sent.push(input)
+        return { ok: false, error: 'This cswap asks before it removes: run cswap remove 3 in a terminal', refresh: 2 }
+      }
+    }
+  })
   const view = await mount(panel, { host })
   const confirms = (): unknown[] => view.findAll({ type: 'Callout' }).map((callout) => callout.props['title'])
+  // Account 2 of LIST is the active one.
+  assert.equal(view.find({ label: 'Remove #2' }), null)
   await view.press({ label: 'Remove #3' })
   assert.deepEqual(confirms(), ['Login expired', 'Remove #3 lab?'])
   await view.press({ type: 'Button', text: 'Cancel' })
-  assert.deepEqual(confirms(), ['Login expired'])
+  assert.deepEqual([confirms(), sent], [['Login expired'], []])
 
   await view.press({ label: 'Remove #3' })
-  assert.equal(view.find({ type: 'Code', text: 'cswap remove 3' }), null)
-  await view.press({ type: 'Button', text: 'Remove' })
-  assert.ok(view.find({ type: 'Code', text: 'cswap remove 3' }))
-  await view.press({ type: 'Button', text: 'Done' })
-  assert.equal(view.find({ type: 'Code', text: 'cswap remove 3' }), null)
-  // The host answers only cswap.accounts: any other request would be refused.
-  assert.deepEqual([view.errors, view.refusals], [[], []])
+  const removing = view.press({ type: 'Button', text: 'Remove' })
+  await tick()
+  await view.post('cswap.refreshed', { refresh: 2, listed: true })
+  await removing
+  assert.deepEqual(sent, [{ number: 3, email: 'lab@example.com', organizationUuid: '' }])
+  assert.deepEqual(confirms(), ['Login expired'])
+  assert.ok(view.find({ text: 'This cswap asks before it removes: run cswap remove 3 in a terminal' }))
   await view.unmount()
 })
 

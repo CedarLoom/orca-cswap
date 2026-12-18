@@ -4,7 +4,8 @@
 // `cswap switch N --json`, for its limits `cswap config set autoswitch.threshold|weeklyThreshold PCT`,
 // `cswap config set autoswitch.model NAMES`, `cswap config unset autoswitch.weeklyThreshold|model` and
 // `cswap threshold N PCT|--unset`, for its sign-in buttons `cswap login N` and `cswap login`, which run until the sign-in
-// ends, and for its Add tab `cswap add` and `cswap add-token -`, which reads the key from stdin, never from its arguments.
+// ends, for its Add tab `cswap add` and `cswap add-token -`, which reads the key from stdin, never from its arguments,
+// and for its remove button `cswap remove N --yes`.
 import type { ExecFileException } from 'node:child_process'
 import type { LimitKey } from './cswap-json'
 import type { ModelChoice } from './protocol'
@@ -28,6 +29,7 @@ export type CswapQuery =
   | `config set autoswitch.model ${ModelChoice}`
   | `config unset autoswitch.${'weeklyThreshold' | 'model'}`
   | `threshold ${number} ${number | '--unset'}`
+  | `remove ${number} --yes`
 
 /** Runs one cswap command and resolves with its stdout. */
 export type RunCswap = (query: CswapQuery) => Promise<string>
@@ -45,6 +47,8 @@ const PCT = String.raw`(?:100|\d{1,2}(?:\.\d)?)`
 const SET_LIMIT = new RegExp(`^config set autoswitch\\.(?:threshold|weeklyThreshold) ${PCT}$`)
 /** `config set autoswitch.model` to one of the panel's choices, or `config unset` of the weekly line or the model list: no other setting. */
 const SET_MODELS = /^config (?:set autoswitch\.model (?:Fable|Opus|Fable,Opus|all)|unset autoswitch\.(?:weeklyThreshold|model))$/
+/** `remove N --yes`, N a slot number: never an e-mail or an alias, and never without --yes, which would wait on its prompt. */
+const REMOVE = /^remove [1-9]\d{0,5} --yes$/
 /** `threshold N PCT` or `threshold N --unset`, N a slot number. */
 const ACCOUNT_LIMIT = new RegExp(`^threshold [1-9]\\d{0,5} (?:${PCT}|--unset)$`)
 
@@ -59,7 +63,7 @@ const FIXED: Readonly<Record<string, readonly string[]>> = {
 
 /** The argument list for `query`; any other value is refused, so nothing can reach another command. */
 function argumentsFor(query: string): readonly string[] {
-  if (TOGGLE.test(query) || SET_LIMIT.test(query) || SET_MODELS.test(query) || ACCOUNT_LIMIT.test(query)) return query.split(' ')
+  if (TOGGLE.test(query) || SET_LIMIT.test(query) || SET_MODELS.test(query) || ACCOUNT_LIMIT.test(query) || REMOVE.test(query)) return query.split(' ')
   if (SWITCH_TO.test(query)) return [...query.split(' '), '--json']
   const fixed = Object.hasOwn(FIXED, query) ? FIXED[query] : undefined
   if (fixed === undefined) throw new Error(`cswap ${query} is not an allowed command`)
@@ -74,9 +78,11 @@ function killedCause(query: string, error: ExecFileException): string | null {
   return null
 }
 
+/** cswap's last error line (its own `Error: ...`, or argparse's `cswap: error: ...` after the usage line), else the first line. */
 function commandError(query: string, error: ExecFileException | null, stderr: string): Error {
   if (error?.code === 'ENOENT') return new Error('cswap was not found on PATH')
-  return new Error(stderr.trim().split('\n')[0] || error?.message || `cswap ${query} printed nothing`)
+  const errorLine = stderr.match(/^.*error:.*$/gim)?.at(-1)?.trim()
+  return new Error(errorLine || stderr.trim().split('\n')[0] || error?.message || `cswap ${query} printed nothing`)
 }
 
 /** Takes any string: a query other than the allowed ones is refused before anything runs. */
@@ -92,7 +98,7 @@ export function createCswapRunner(execFile: ExecFile): (query: string) => Promis
           const killed = error === null ? null : killedCause(query, error)
           if (killed !== null) reject(new Error(killed))
           // With --json, cswap prints its error envelope on stdout and exits non-zero: the parser reads it.
-          // enable, disable, config set and unset and threshold have no --json: a non-zero exit fails them even after output.
+          // enable, disable, config set and unset, threshold and remove have no --json: a non-zero exit fails them even after output.
           else if (stdout.trim() !== '' && (error === null || (args.at(-1) === '--json' && typeof error.code === 'number'))) resolve(stdout)
           else reject(commandError(query, error, stderr))
         }

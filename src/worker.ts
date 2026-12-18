@@ -2,8 +2,8 @@
 // bar item. It polls `cswap status --json`, `cswap list --json` and `cswap config list --json` for the
 // status bar and the alerts and posts each list to open panels, answers the panel's account list,
 // switches an account on or off or to the active one, sets cswap's global and per-account switch lines,
-// runs `cswap login N` and `cswap login` for the panel's sign-in buttons, and adds accounts with `cswap add`
-// and `cswap add-token -`.
+// runs `cswap login N` and `cswap login` for the panel's sign-in buttons, adds accounts with `cswap add`
+// and `cswap add-token -`, and removes one with `cswap remove N --yes`.
 import { execFile, spawn } from 'node:child_process'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { addCswapToken, createCswapRunner, startCswapLogin, type CswapLogin, type RunCswap } from './cswap-command'
@@ -439,6 +439,24 @@ async function use(deps: WorkerDeps, ref: AccountRef): Promise<void> {
   if (active.kind !== 'managed' || !sameAccount(active.account, account)) throw new Error(`cswap did not switch to ${account.name}`)
 }
 
+/**
+ * Removes an account without cswap's prompt, which the panel's confirm stands in for; refuses the active one, whose login
+ * Claude Code is using. A cswap without `remove --yes` refuses the option before it reads anything: then the account stays.
+ */
+async function remove(deps: WorkerDeps, ref: AccountRef): Promise<void> {
+  const account = await listedAccount(deps, ref)
+  if (account.active) throw new Error(`${account.name} is the active account: switch to another one first`)
+  let said: string
+  try {
+    // shortcut: a `cswap move` between the list and the removal could put another account at that slot; upgrade once cswap removes by an account id that cannot move.
+    said = await deps.run(`remove ${account.number} --yes`)
+  } catch (error) {
+    if (/unrecognized arguments: --yes/.test(message(error))) throw new Error(`This cswap asks before it removes: run cswap remove ${account.number} in a terminal`, { cause: error })
+    throw error
+  }
+  if (!said.includes(`Account-${account.number} (${account.email})`)) throw new Error(`cswap may have removed another account than ${account.name}: ${said.trim()}`)
+}
+
 /** Sets a global switch line, or unsets the weekly one; cswap refuses a value outside its range. */
 async function setLimit(run: RunCswap, { key, pct }: LimitInput): Promise<void> {
   await run(pct === null ? 'config unset autoswitch.weeklyThreshold' : `config set autoswitch.${key} ${pct}`)
@@ -458,7 +476,7 @@ async function setAccountLimit(deps: WorkerDeps, input: AccountLimitInput): Prom
 }
 
 /**
- * Answers the panel's on/off toggles, Use account presses, limits and adds one at a time, so two cannot both pass the
+ * Answers the panel's on/off toggles, Use account presses, limits, adds and removals one at a time, so two cannot both pass the
  * last-account check, and queues a status refresh after each without waiting for it.
  */
 function handleChanges(orca: OrcaWorkerApi, deps: WorkerDeps, queuePoll: () => number): void {
@@ -492,6 +510,9 @@ function handleChanges(orca: OrcaWorkerApi, deps: WorkerDeps, queuePoll: () => n
   )
   orca.panels.handle('cswap.setAccountLimit', async (input: unknown) =>
     isAccountLimitInput(input) ? change(() => setAccountLimit(deps, input)) : { ok: false, error: 'Not an account limit from 0 to 100', refresh: 0 }
+  )
+  orca.panels.handle('cswap.remove', async (input: unknown) =>
+    isAccountRef(input) ? change(() => remove(deps, input)) : { ok: false, error: 'Not an account to remove', refresh: 0 }
   )
   orca.panels.handle('cswap.add', async () =>
     change(async () => {

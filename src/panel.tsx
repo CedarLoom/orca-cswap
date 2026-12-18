@@ -1,6 +1,6 @@
 // Shows the accounts `cswap list --json` reports, one card each with a gauge per usage window, a
 // switch that turns the account on or off, a Use account button that makes it the active one, a
-// sign-in button where cswap needs a new sign-in, and Remove, which names the cswap command after a confirm;
+// sign-in button where cswap needs a new sign-in, and a remove button with its confirm;
 // its Limits tab sets cswap's global switch lines, the model groups it also switches on, and each account's
 // own line; its Add tab adds an account by a new sign-in, as the signed-in account, or by an API key or setup-token. The worker's polls keep it current while it is open.
 // Orca compiles the JSX when the panel loads.
@@ -455,7 +455,7 @@ function CardActions({ account }: { account: Account }) {
               Use account
             </Button>
           ) : null}
-          <IconButton icon="delete" label={`Remove #${account.number}`} variant="ghost" size="sm" onPress={() => set(removing, { key: accountKey(account), confirmed: false })} />
+          {account.active ? null : <IconButton icon="delete" label={`Remove #${account.number}`} variant="ghost" size="sm" disabled={busy} onPress={() => set(removing, accountKey(account))} />}
         </Row>
       </Row>
       {error?.key === accountKey(account) ? (
@@ -463,44 +463,33 @@ function CardActions({ account }: { account: Account }) {
           {error.text}
         </Text>
       ) : null}
-      <RemoveSteps account={account} />
+      <RemoveConfirm account={account} />
     </>
   )
 }
 
-/** The account whose Remove was pressed, by accountKey, and whether its removal was confirmed. */
-const removing = atom<{ key: string; confirmed: boolean } | null>(null)
+/** The account whose remove button was pressed, by accountKey, until its confirm closes. */
+const removing = atom<string | null>(null)
 
-/**
- * Remove's confirm, then the command that removes the account. cswap asks for its own y/N on a terminal and has no
- * option to skip it, so the panel runs no removal.
- */
-function RemoveSteps({ account }: { account: Account }) {
-  const current = read(removing)
-  if (current?.key !== accountKey(account)) return null
-  const close = (): void => set(removing, null)
-  if (!current.confirmed) {
-    return (
-      <Callout tone="danger" icon="warning" title={`Remove #${account.number} ${account.name}?`}>
-        <Text size="sm">cswap deletes the account's stored login and its settings. You run the removal in a terminal, where cswap asks once more.</Text>
-        <Row gap="sm">
-          <Button size="sm" variant="solid" tone="danger" icon="delete" onPress={() => set(removing, { key: current.key, confirmed: true })}>
-            Remove
-          </Button>
-          <Button size="sm" variant="ghost" icon="close" onPress={close}>
-            Cancel
-          </Button>
-        </Row>
-      </Callout>
-    )
-  }
+/** Removes the account once its confirm was pressed; the confirm closes when cswap answered. */
+async function removeAccount(account: Account): Promise<void> {
+  await change(accountKey(account), () => plugin.request('cswap.remove', refOf(account), CHANGE_TIMEOUT))
+  update(removing, (current) => (current === accountKey(account) ? null : current))
+}
+
+/** Remove's confirm, which stands in for cswap's own y/N: `cswap remove N --yes` runs only after it. */
+function RemoveConfirm({ account }: { account: Account }) {
+  const busy = read(changing)
+  if (read(removing) !== accountKey(account)) return null
   return (
-    <Callout tone="danger" icon="terminal" title="Run this in a terminal">
-      <Code>{`cswap remove ${account.number}`}</Code>
-      <Text size="sm">Answer y to cswap's question. The account leaves this list at the next refresh.</Text>
+    <Callout tone="danger" icon="warning" title={`Remove #${account.number} ${account.name}?`}>
+      <Text size="sm">{"cswap deletes the account's stored login and its settings. This cannot be undone."}</Text>
       <Row gap="sm">
-        <Button size="sm" variant="ghost" icon="check" onPress={close}>
-          Done
+        <Button size="sm" variant="solid" tone="danger" icon="delete" disabled={busy} onPress={() => void removeAccount(account)}>
+          Remove
+        </Button>
+        <Button size="sm" variant="ghost" icon="close" disabled={busy} onPress={() => set(removing, null)}>
+          Cancel
         </Button>
       </Row>
     </Callout>

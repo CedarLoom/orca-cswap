@@ -12,8 +12,18 @@ const NO_ACCOUNTS = '{"schemaVersion": 1, "activeAccountNumber": null, "accounts
 /** cswap's defaults: auto-switch at 90% of 5 hours, and of a week while no weekly line is set. */
 const CONFIG = autoSwitchConfig(90, null)
 
-/** `threshold`: what `cswap threshold N ...` prints, naming the account it changed. */
-type Output = { status: string | (() => string | Promise<string>); list: string | (() => string); config: string; switch?: string; threshold?: string }
+/** `threshold` and `remove`: what `cswap threshold N ...` and `cswap remove N --yes` print, naming the account they changed; an Error fails it. */
+type Output = { status: string | (() => string | Promise<string>); list: string | (() => string); config: string; switch?: string; threshold?: string; remove?: string | Error }
+
+/** What the fake cswap prints for a command that changes it. */
+function written(query: CswapQuery, output: Output): string {
+  if (query.startsWith('threshold')) return output.threshold ?? 'Set Account-2 (work@example.com) threshold to 70%.\n'
+  if (query.startsWith('remove')) {
+    if (output.remove instanceof Error) throw output.remove
+    return output.remove ?? 'Removed Account-3 (lab@example.com)\n'
+  }
+  return query.startsWith('switch') ? (output.switch ?? '') : `cswap ${query}: done\n`
+}
 
 /**
  * A worker whose cswap answers from `output`; `poll()` runs one timer tick; `writes` records the commands
@@ -37,8 +47,7 @@ async function start(output: Output, usageThreshold: number | null = 80, now = N
       if (query === 'status') return typeof output.status === 'function' ? output.status() : output.status
       if (query === 'config') return output.config
       writes.push(query)
-      if (query.startsWith('threshold')) return output.threshold ?? 'Set Account-2 (work@example.com) threshold to 70%.\n'
-      return query.startsWith('switch') ? (output.switch ?? '') : `cswap ${query}: done\n`
+      return written(query, output)
     },
     every: (_ms, task) => {
       tick = task
@@ -791,4 +800,23 @@ void test('signs in a new account with cswap login, without a list check, and po
   assert.deepEqual(signIn.started, [null])
   assert.deepEqual(signInPosts(mounted), [{ event: 'cswap.loginEnded', payload: { ok: true, key: 'new', refresh: NOW + 2 } }])
   await mounted.deactivate()
+})
+
+void test('removes an account that is not active with cswap remove N --yes, and refuses the active one or one no longer at that slot', async () => {
+  const { mounted, writes } = await start({ status: statusManaged(42), list: LIST, config: CONFIG })
+  assert.deepEqual(await mounted.request('cswap.remove', LAB), { ok: true, refresh: NOW + 2 })
+  const refused = await Promise.all([WORK, { ...LAB, number: 4 }].map((input) => mounted.request('cswap.remove', input)))
+  assert.deepEqual(refused.map((answer) => answer.ok), [false, false])
+  assert.deepEqual(writes, ['remove 3 --yes'])
+  await mounted.deactivate()
+})
+
+void test('names the terminal command when cswap has no remove --yes, and fails a removal cswap reports for another account', async () => {
+  const old = await start({ status: statusManaged(42), list: LIST, config: CONFIG, remove: new Error('cswap: error: unrecognized arguments: --yes') })
+  const answer = await old.mounted.request('cswap.remove', LAB)
+  assert.deepEqual(answer, { ok: false, error: 'This cswap asks before it removes: run cswap remove 3 in a terminal', refresh: NOW + 2 })
+  await old.mounted.deactivate()
+  const moved = await start({ status: statusManaged(42), list: LIST, config: CONFIG, remove: 'Removed Account-3 (other@example.com)\n' })
+  assert.equal((await moved.mounted.request('cswap.remove', LAB)).ok, false)
+  await moved.mounted.deactivate()
 })
