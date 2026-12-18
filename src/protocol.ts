@@ -53,6 +53,17 @@ export type RefreshedEvent = { refresh: number; listed: boolean }
 /** `link`: the sign-in page `cswap login` printed, to open in a browser where the account can sign in. */
 export type LoginAnswer = { ok: true; link: string } | { ok: false; error: string }
 
+/** A sign-in the panel starts: `cswap login N` for an account that needs a new sign-in, or `cswap login` for a new account when null. */
+export type SignInTarget = AccountRef | null
+
+/** What names a sign-in: its account's key, or `new` for a new account, which no accountKey equals. */
+export function signInTargetKey(target: SignInTarget): string {
+  return target === null ? 'new' : accountKey(target)
+}
+
+/** A Console API key or setup-token for `cswap add-token -`, which reads it from stdin. */
+export type TokenInput = { token: string }
+
 /** The code the sign-in page shows, for the running `cswap login`. */
 export type LoginCodeInput = { code: string }
 
@@ -70,19 +81,26 @@ declare module 'orca' {
     'cswap.setModels': { input: ModelsInput; output: ChangeAnswer }
     /** Sets or removes an account's own switch line (`cswap threshold N PCT`, `cswap threshold N --unset`). */
     'cswap.setAccountLimit': { input: AccountLimitInput; output: ChangeAnswer }
-    /** Starts `cswap login N` for an account that needs a new sign-in, or answers the one already running for it. */
-    'cswap.login': { input: AccountRef; output: LoginAnswer }
+    /** Starts `cswap login N` for an account that needs a new sign-in, or `cswap login` for a new account, or answers the one already running for it. */
+    'cswap.login': { input: SignInTarget; output: LoginAnswer }
     /** Types the code into the running `cswap login`. */
     'cswap.loginCode': { input: LoginCodeInput; output: Outcome }
-    /** Stops the running `cswap login` of the account, which then ends as `cswap.loginEnded`; ok when none runs. */
-    'cswap.loginCancel': { input: AccountRef; output: Outcome }
+    /** Stops the running `cswap login` of the target, which then ends as `cswap.loginEnded`; ok when none runs. */
+    'cswap.loginCancel': { input: SignInTarget; output: Outcome }
+    /** Adds the account Claude Code is signed in as (`cswap add`). */
+    'cswap.add': { output: ChangeAnswer }
+    /** Adds a Console API key or setup-token as an account (`cswap add-token -`, the key on stdin). */
+    'cswap.addToken': { input: TokenInput; output: ChangeAnswer }
   }
   interface PluginPanelEvents {
     /** The accounts each status poll read, about once a minute and after each change. */
     'cswap.accounts': Extract<AccountsAnswer, { ok: true }>
     /** Posted after every status refresh, success or failure, with whether it posted `cswap.accounts`. */
     'cswap.refreshed': RefreshedEvent
-    /** The running `cswap login` of the account ended: ok once `cswap list` no longer reports it as needing a new sign-in. */
-    'cswap.loginEnded': Outcome & Pick<AccountRef, 'email' | 'organizationUuid'> & { refresh: number }
+    /**
+     * The running `cswap login` ended, `key` its signInTargetKey: ok once `cswap list` no longer reports the account as
+     * needing a new sign-in, or, for a new account, once cswap exited without error.
+     */
+    'cswap.loginEnded': Outcome & { key: string; refresh: number }
   }
 }

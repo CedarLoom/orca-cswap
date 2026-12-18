@@ -1,9 +1,10 @@
-// The security boundary: the runner starts only the three queries, `cswap switch [N] --json` and
-// `cswap enable|disable N`, and the sign-in only `cswap login N`, without a shell.
+// The security boundary: the runner starts only the three queries, `cswap switch [N] --json`,
+// `cswap enable|disable N` and `cswap add`, the sign-in only `cswap login [N]`, and an added key only
+// `cswap add-token -` with the key on stdin, all without a shell.
 import { assert, test } from 'orca/testing'
 import type { ExecFileException } from 'node:child_process'
 import { EventEmitter } from 'node:events'
-import { createCswapRunner, startCswapLogin, type After, type ExecFile, type Spawn } from './cswap-command'
+import { addCswapToken, createCswapRunner, startCswapLogin, type After, type ExecFile, type Spawn } from './cswap-command'
 
 /** `error`: what the fake cswap exits with beside its output. */
 function recordingExecFile(error: ExecFileException | null = null, stdout = '{"schemaVersion": 1}\n', stderr = 'Error: Account-1 does not exist') {
@@ -28,13 +29,15 @@ void test('runs exactly cswap status --json, cswap list --json and cswap config 
   ])
 })
 
-void test('runs cswap switch --json, cswap switch N --json, cswap enable N and cswap disable N, and fails enable on a non-zero exit', async () => {
+void test('runs cswap switch --json, cswap switch N --json, cswap enable N, cswap disable N and cswap add, and fails enable on a non-zero exit', async () => {
   const { calls, run } = recordingExecFile()
+  await run('add')
   await run('switch')
   await run('switch 3')
   await run('enable 1')
   await run('disable 123456')
   assert.deepEqual(calls, [
+    { file: 'cswap', args: ['add'], shell: false },
     { file: 'cswap', args: ['switch', '--json'], shell: false },
     { file: 'cswap', args: ['switch', '3', '--json'], shell: false },
     { file: 'cswap', args: ['enable', '1'], shell: false },
@@ -72,7 +75,7 @@ void test('runs cswap config set and unset for the global lines and the model gr
 
 void test('refuses every other command before anything runs', async () => {
   const { calls, run } = recordingExecFile()
-  const refused = ['switch 1 --force', 'switch personal@example.com', 'switch 0', 'switch 1234567', 'switch --to 1', 'status --json; cswap switch', 'add', 'constructor', '', 'enable', 'disable 0', 'enable 01', 'disable 1234567', 'enable 1 --x', 'enable 1\n', 'remove 1', 'config set autoswitch.threshold 101', 'config set autoswitch.threshold 85 --debug', 'config unset autoswitch.threshold', 'config unset autoswitch.strategy', 'config unset autoswitch.model --debug', 'config set autoswitch.model Sonnet', 'config set autoswitch.model Fable,Sonnet', 'config set autoswitch.model fable', 'config set autoswitch.model Fable Opus', 'threshold 2 85 --debug', 'threshold 0 85', 'threshold 2 1e3', 'threshold 2 85.25', 'threshold work 85', 'threshold 2']
+  const refused = ['switch 1 --force', 'switch personal@example.com', 'switch 0', 'switch 1234567', 'switch --to 1', 'status --json; cswap switch', 'add --slot 1', 'add-token', 'add-token -', 'add-token sk-ant-api03-x', 'login', 'constructor', '', 'enable', 'disable 0', 'enable 01', 'disable 1234567', 'enable 1 --x', 'enable 1\n', 'remove 1', 'config set autoswitch.threshold 101', 'config set autoswitch.threshold 85 --debug', 'config unset autoswitch.threshold', 'config unset autoswitch.strategy', 'config unset autoswitch.model --debug', 'config set autoswitch.model Sonnet', 'config set autoswitch.model Fable,Sonnet', 'config set autoswitch.model fable', 'config set autoswitch.model Fable Opus', 'threshold 2 85 --debug', 'threshold 0 85', 'threshold 2 1e3', 'threshold 2 85.25', 'threshold work 85', 'threshold 2']
   await Promise.all(refused.map((query) => assert.rejects(run(query), /is not an allowed command/)))
   assert.deepEqual(calls, [])
 })
@@ -101,7 +104,7 @@ function fakeLogin() {
   const child = Object.assign(new EventEmitter(), {
     stdout: fakeStream(),
     stderr: fakeStream(),
-    stdin: Object.assign(new EventEmitter(), { write: (data: string) => typed.push(data) }),
+    stdin: Object.assign(new EventEmitter(), { write: (data: string) => typed.push(data), end: () => typed.push('<end>') }),
     kill: (signal: string) => signals.push(signal)
   })
   const spawn: Spawn = (file, args, options) => {
@@ -139,7 +142,7 @@ function fakeClock() {
   return { after, advance }
 }
 
-void test('runs exactly cswap login N, without --browser or a shell, up to slot 999999, and refuses any other slot before anything runs', async () => {
+void test('runs exactly cswap login N, or cswap login for a new account, without --browser or a shell, up to slot 999999, and refuses any other slot before anything runs', async () => {
   const fake = fakeLogin()
   const login = startCswapLogin(fake.spawn, 7)
   fake.exit(1)
@@ -147,10 +150,15 @@ void test('runs exactly cswap login N, without --browser or a shell, up to slot 
   const lastSlot = startCswapLogin(fake.spawn, 999_999)
   fake.exit(0)
   await lastSlot.ended
+  const newAccount = startCswapLogin(fake.spawn, null)
+  fake.exit(0)
+  await newAccount.ended
+  await assert.rejects(newAccount.link, /cswap login ended without printing a sign-in link/)
   for (const number of [0, -1, 1.5, 1_000_000, Number.NaN]) assert.throws(() => startCswapLogin(fake.spawn, number), /is not an allowed command/)
   assert.deepEqual(fake.calls, [
     { file: 'cswap', args: ['login', '7'], shell: false },
-    { file: 'cswap', args: ['login', '999999'], shell: false }
+    { file: 'cswap', args: ['login', '999999'], shell: false },
+    { file: 'cswap', args: ['login'], shell: false }
   ])
 })
 
@@ -227,4 +235,44 @@ void test('stops with one interrupt, escalates to SIGKILL after a grace period w
   assert.deepEqual(stuck.signals, ['SIGINT', 'SIGKILL'])
   const error = await outcome
   assert.match(error instanceof Error ? error.message : String(error), /stopped before it finished/)
+})
+
+const KEY = 'sk-ant-api03-abcDEF_123-xyz'
+
+void test('adds a key with exactly cswap add-token -, the key only on stdin and never in the arguments, and resolves on a clean exit', async () => {
+  const fake = fakeLogin()
+  const adding = addCswapToken(fake.spawn, KEY)
+  assert.deepEqual(fake.calls, [{ file: 'cswap', args: ['add-token', '-'], shell: false }])
+  assert.deepEqual(fake.typed, [`${KEY}\n`, '<end>'])
+  fake.print('stdout', 'Added API key as Account 4 (api-key-4@token.local [personal]).\n')
+  fake.exit(0)
+  assert.equal(await adding, undefined)
+})
+
+void test('fails an added key with cswap error line and the key replaced, and refuses a key that is not one line without spaces before anything runs', async () => {
+  const fake = fakeLogin()
+  const adding = addCswapToken(fake.spawn, KEY)
+  fake.print('stderr', `Error: Cannot store ${KEY}: Account-api-key-4@token.local exists as another kind\n`)
+  fake.exit(1)
+  const error = await adding.then(() => null, (failure: unknown) => (failure instanceof Error ? failure.message : String(failure)))
+  assert.equal(error, 'Error: Cannot store <key>: Account-api-key-4@token.local exists as another kind')
+
+  const refused = fakeLogin()
+  const tokens = ['', ' ', `${KEY}\nsecond line`, `${KEY} --email x@example.com`, 'a\u0000b', 'k'.repeat(4097)]
+  await Promise.all(tokens.map((token) => assert.rejects(addCswapToken(refused.spawn, token), /Not an API key or setup-token/)))
+  assert.deepEqual(refused.calls, [])
+})
+
+void test('fails an added key when cswap is not on PATH, and interrupts cswap add-token after 30 seconds', async () => {
+  const missing = fakeLogin()
+  const adding = addCswapToken(missing.spawn, KEY)
+  missing.fail(Object.assign(new Error('spawn cswap ENOENT'), { code: 'ENOENT' }))
+  await assert.rejects(adding, /cswap was not found on PATH/)
+
+  const clock = fakeClock()
+  const stuck = fakeLogin()
+  const waiting = addCswapToken(stuck.spawn, KEY, clock.after)
+  clock.advance(30_000)
+  await assert.rejects(waiting, /cswap add-token timed out after 30 seconds/)
+  assert.deepEqual(stuck.signals, ['SIGINT'])
 })
