@@ -30,3 +30,7 @@ The job `release-please` in `.github/workflows/release.yml` opens the release pu
 1. Settings, Environments: create the environment `release`, set its deployment branches to the branch `main` only, and add no required reviewers.
 2. Add the secret `RELEASE_APP_PRIVATE_KEY`, the App's private key, to that environment.
 3. Delete the repository secret `RELEASE_APP_PRIVATE_KEY` if there is one, and the organization secret of that name or this repository's access to it. An environment secret takes precedence over them but does not hide them: while they exist, every workflow run, including one of a branch that changes its workflow files, can read the key.
+
+## CI deviations
+
+- CI runs its pull request checks through `reusable-orca-plugin-checks.yml` and `reusable-pr-title.yml` of CedarLoom/.github, a deviation from the CI checklist in LandinHaus/workflows [`docs/ci-conventions.md`](https://github.com/LandinHaus/workflows/blob/main/docs/ci-conventions.md), which asks for its shared `gates.yml`. [CedarLoom/.github#49](https://github.com/CedarLoom/.github/issues/49) moves them to `gates.yml` after the docs pass.
