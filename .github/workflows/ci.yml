@@ -1,0 +1,43 @@
+name: CI
+
+# One required check: `check`. The shared gates and CodeQL come from LandinHaus/workflows; `plugin` holds the Orca plugin
+# steps of CedarLoom/.github (REUSE, typecheck, lint, orca plugin validate, check and test).
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, reopened, synchronize]
+  schedule:
+    - cron: '37 5 * * 1' # Monday 05:37, CodeQL and zizmor on unchanged code
+      timezone: Europe/Berlin
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  gates:
+    permissions: { contents: read, pull-requests: read }
+    uses: LandinHaus/workflows/.github/workflows/gates.yml@9dc07bb8bfc8eb37087a3ee9f9bc2ba8ec3aeca0 # v0.14.1
+    with:
+      em-dash-emoji: true
+  codeql:
+    permissions: { security-events: write, contents: read, actions: read }
+    uses: LandinHaus/workflows/.github/workflows/codeql.yml@9dc07bb8bfc8eb37087a3ee9f9bc2ba8ec3aeca0 # v0.14.1
+    with:
+      languages: '["actions", "javascript-typescript"]'
+      queries: security-and-quality
+  plugin:
+    permissions: { contents: read }
+    uses: CedarLoom/.github/.github/workflows/reusable-orca-plugin-checks.yml@c5431c3f439198e36fa69fe919cd7fcbc14e21c7 # v3.0.0
+  check:
+    if: always()
+    needs: [gates, plugin]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: re-actors/alls-green@b5b5b37504aa4183270bd3d855c52a67f212be35 # v1.3.0
+        with:
+          jobs: ${{ toJSON(needs) }}
