@@ -3,10 +3,11 @@
   "private": true,
   "license": "MIT",
   "scripts": {
-    "typecheck": "node scripts/tsconfig-standard.mjs && tsc -p tsconfig.worker.json && tsc -p tsconfig.panel.json && tsc -p tsconfig.test.json",
+    "typecheck": "tsconfig-standard && tsc -p tsconfig.worker.json && tsc -p tsconfig.panel.json && tsc -p tsconfig.test.json",
     "lint": "oxlint"
   },
   "devDependencies": {
+    "@landinhaus/workflows": "github:LandinHaus/workflows#v0.12.0",
     "@types/node": "22.20.8",
     "oxlint": "1.97.0",
     "oxlint-tsgolint": "7.0.2009",
