@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.7.0](https://github.com/CedarLoom/orca-cswap/compare/v0.6.2...v0.7.0) (2026-12-18)
+
+
+### Features
+
+* add and remove accounts from the panel ([#106](https://github.com/CedarLoom/orca-cswap/issues/106)) ([356c670](https://github.com/CedarLoom/orca-cswap/commit/356c670869b5417575139d6aff09af0f1967c7ae))
+
+
+### Documentation
+
+* write down the CI deviations from the shared checklist ([#111](https://github.com/CedarLoom/orca-cswap/issues/111)) ([2041d25](https://github.com/CedarLoom/orca-cswap/commit/2041d252d67426327e9f688baff6846a00d3d890))
+
 ## [0.6.2](https://github.com/CedarLoom/orca-cswap/compare/v0.6.1...v0.6.2) (2026-12-18)
 
 
