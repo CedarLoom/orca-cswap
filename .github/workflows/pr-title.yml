@@ -15,6 +15,6 @@ concurrency:
 jobs:
   conventional:
     if: github.repository == 'CedarLoom/orca-cswap'
-    uses: CedarLoom/.github/.github/workflows/reusable-pr-title.yml@988b977e56377ac0def6d3669a2660260e707820 # v2.0.0
+    uses: CedarLoom/.github/.github/workflows/reusable-pr-title.yml@c5431c3f439198e36fa69fe919cd7fcbc14e21c7 # v3.0.0
     permissions:
       pull-requests: read
