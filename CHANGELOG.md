@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.6.2](https://github.com/CedarLoom/orca-cswap/compare/v0.6.1...v0.6.2) (2026-12-18)
+
+
+### Bug fixes
+
+* follow the worker's numbered refresh after a change, so one cswap list refreshes the panel ([#96](https://github.com/CedarLoom/orca-cswap/issues/96)) ([9796670](https://github.com/CedarLoom/orca-cswap/commit/9796670b30d31e10d71a19b66a187a534b7c8742))
+* keep sign-in notices and alerts reliable when cswap fails, and stop work on cancel and deactivate ([#93](https://github.com/CedarLoom/orca-cswap/issues/93)) ([d2b7124](https://github.com/CedarLoom/orca-cswap/commit/d2b71249ee7feb197a9c9c4ffe4c244220dd70eb))
+
+
+### Documentation
+
+* final pass docs, how to update the plugin, and drop an unused screenshot ([#98](https://github.com/CedarLoom/orca-cswap/issues/98)) ([b856345](https://github.com/CedarLoom/orca-cswap/commit/b856345c7ed17d90e668e82d8533f2d935ab792f))
+
 ## [0.6.1](https://github.com/CedarLoom/orca-cswap/compare/v0.6.0...v0.6.1) (2026-12-17)
 
 
