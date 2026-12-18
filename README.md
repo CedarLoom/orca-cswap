@@ -23,6 +23,8 @@ orca plugin install CedarLoom/orca-cswap
 
 The plugin runs its own code, so Orca does not install it yet. It prints what the plugin may do and a command to approve it, ending in `--approve` and a code. Read the list, then run that command.
 
+To update it later, run `orca plugin update cedarloom.cswap`. An update that asks for no new access keeps your approval. One that asks for more prints a new `--approve` command and keeps the running version until you run it.
+
 ## What you see next
 
 Claude limits how much each account may use in a window of time: one window of 5 hours, one of a week for all models, and weekly ones for some groups of models. The plugin shows how full each window is.
