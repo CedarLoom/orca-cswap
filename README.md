@@ -12,16 +12,18 @@ It reads, except for one switch per account that turns the account on or off in 
 
 You need:
 
-- Orca 1.4.248 or later.
+- Orca 1.4.248 or later (1.4.252 or later for `orca plugin install` and `orca plugin update`).
 - claude-swap, installed so that Orca finds the `cswap` command. Its [install guide](https://github.com/realiti4/claude-swap#installation) uses `uv tool install claude-swap` or `pipx install claude-swap`.
 
-Then install the plugin:
+Then install the plugin. On Linux outside an Orca terminal, use `orca-ide` instead of `orca` for the commands below. Bare `orca` there may start the GNOME screen reader.
 
 ```sh
 orca plugin install CedarLoom/orca-cswap
 ```
 
 The plugin runs its own code, so Orca does not install it yet. It prints what the plugin may do and a command to approve it, ending in `--approve` and a code. Read the list, then run that command.
+
+To update it later, run `orca plugin update cedarloom.cswap`. An update that asks for no new access keeps your approval. One that asks for more prints a new `--approve` command and keeps the running version until you run it.
 
 ## What you see next
 
