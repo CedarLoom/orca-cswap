@@ -382,6 +382,23 @@ void test('notifies again for an account the list found needing a new sign-in, r
   await mounted.deactivate()
 })
 
+void test('notifies again after a new sign-in renewed a date-expired account when background cswap list fails until the next expiry', async () => {
+  const renewed = LIST.replace('"loginExpiresAt": "2026-11-30T09:00:00Z"', '"loginExpiresAt": "2027-01-15T09:00:00Z"')
+  const output: Output = { status: STATUS_EXPIRED, list: LIST, config: CONFIG }
+  const { host, mounted, poll, signIn } = await start(output)
+  await mounted.request('cswap.login', null)
+  let listCalls = 0
+  output.list = () => (++listCalls === 1 ? renewed : 'Usage: cswap [-h]')
+  signIn.end()
+  await settle()
+  await poll()
+  assert.deepEqual(signInPosts(mounted), [{ event: 'cswap.loginEnded', payload: { ok: true, key: 'new', refresh: NOW + 2 } }])
+  output.list = LIST
+  await poll()
+  assert.deepEqual(notified(host), ['Sign in again to personal@example.com', 'Sign in again to personal@example.com'])
+  await mounted.deactivate()
+})
+
 void test('notifies again after a verified sign-in for a date-expired account when background cswap list fails until the next expiry', async () => {
   const renewed = LIST.replace('"loginExpiresAt": "2026-11-30T09:00:00Z"', '"loginExpiresAt": "2027-01-15T09:00:00Z"')
   const output: Output = { status: STATUS_EXPIRED, list: LIST, config: CONFIG }

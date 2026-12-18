@@ -386,25 +386,31 @@ async function startLogin(deps: WorkerDeps, target: SignInTarget, stopped: () =>
   return deps.login(account.number)
 }
 
-/** Whether `after` holds an account `before` lacked, or one with a new login: renewed, or expiring at another time. */
-function storedSignIn(before: readonly Account[], after: readonly Account[]): boolean {
-  // shortcut: an add from another button during the sign-in also counts, upgrade once cswap login reports what it stored in JSON.
-  return after.some((account) => {
-    const was = before.find((old) => sameAccount(old, account))
-    return was === undefined || (was.loginExpired && !account.loginExpired) || was.loginExpiresAt !== account.loginExpiresAt
-  })
+/** The keys of the accounts in `after` that `before` lacked, or that hold a new login: renewed, or expiring at another time. */
+function storedSignIns(before: readonly Account[], after: readonly Account[]): string[] {
+  // shortcut: an account added outside the panel during the sign-in also counts (the panel blocks its own adds), upgrade once cswap login reports what it stored in JSON.
+  return after
+    .filter((account) => {
+      const was = before.find((old) => sameAccount(old, account))
+      return was === undefined || (was.loginExpired && !account.loginExpired) || was.loginExpiresAt !== account.loginExpiresAt
+    })
+    .map(accountKey)
 }
 
-async function finishLogin(deps: WorkerDeps, target: SignInTarget, login: StartedLogin, stopped: () => boolean): Promise<Outcome | null> {
+/** How a sign-in ended; `renewed` names the accounts whose login it stored, when the sign-in had no target. */
+type LoginEnd = Outcome & { renewed?: string[] }
+
+async function finishLogin(deps: WorkerDeps, target: SignInTarget, login: StartedLogin, stopped: () => boolean): Promise<LoginEnd | null> {
   try {
     await login.ended
     if (stopped()) return null
     if (target === null) {
       // cswap login exits 0 having stored nothing when the browser signed in the account Claude Code uses.
-      if (!storedSignIn(login.before ?? [], parseList(await deps.run('list'), deps.now()))) {
+      const renewed = storedSignIns(login.before ?? [], parseList(await deps.run('list'), deps.now()))
+      if (renewed.length === 0) {
         throw new Error('cswap added no account: the browser signed in to one cswap holds or Claude Code uses. Sign in to another one in a private window')
       }
-      return { ok: true }
+      return { ok: true, renewed }
     }
     const account = await listedAccount(deps, target)
     if (account.loginExpired) throw new Error(`cswap still reports that ${account.name} needs a new sign-in`)
@@ -585,10 +591,11 @@ function handleSignIn(orca: OrcaWorkerApi, deps: WorkerDeps, queuePoll: () => nu
     }
     // A failed start reaches the panel as the answer to its request.
     void signIn.started.then(async (login) => {
-      const outcome = await finishLogin(deps, target, login, () => stopped)
+      const ended = await finishLogin(deps, target, login, () => stopped)
       end()
-      if (outcome === null || stopped) return
-      if (outcome.ok && target !== null) onRenewed(signIn.key)
+      if (ended === null || stopped) return
+      const { renewed = [signIn.key], ...outcome } = ended
+      if (outcome.ok) for (const key of renewed) onRenewed(key)
       const refresh = queuePoll()
       orca.panels.post('cswap.loginEnded', { ...outcome, key: signIn.key, refresh })
     }, end)

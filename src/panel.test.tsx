@@ -482,9 +482,10 @@ void test('adds a key from a masked field, sends it once and empties the field w
   assert.ok(view.find({ text: 'Error: Token cannot be used' }))
   assert.equal(field()?.props['value'], ` ${key} `)
   await view.press({ type: 'Button', text: 'Add key' })
+  // Empty once cswap took it, before the refresh that follows.
+  assert.equal(field()?.props['value'], '')
   await view.post('cswap.refreshed', { refresh: 3, listed: true })
   assert.deepEqual(sent, [{ token: key }, { token: key }])
-  assert.equal(field()?.props['value'], '')
   assert.ok(view.find({ text: 'cswap added the account: it shows on the Accounts tab.' }))
   assert.equal(JSON.stringify(view.summary()).includes(key), false)
   await view.unmount()
@@ -514,6 +515,8 @@ void test('adds the signed-in account and signs in a new account from the Add ta
   await view.press({ type: 'Button', text: 'Sign in to a new account' })
   assert.deepEqual([added, started], [['add'], [null]])
   assert.ok(view.find({ type: 'Link' }))
+  // An add during the new sign-in would look like the account it stored.
+  assert.equal(view.find({ type: 'Button', text: 'Add signed-in account' })?.props['disabled'], true)
   await view.post('cswap.loginEnded', { ok: true, key: 'new', refresh: 3 })
   assert.deepEqual(view.findAll({ type: 'Link' }), [])
   assert.ok(view.find({ type: 'Text', text: /cswap added the account/ }))

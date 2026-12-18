@@ -548,7 +548,12 @@ async function add(id: string, request: () => Promise<ChangeAnswer>): Promise<bo
 }
 
 async function addToken(token: string): Promise<void> {
-  if (await add(ADD_TOKEN, () => plugin.request('cswap.addToken', { token: token.trim() }, CHANGE_TIMEOUT))) update(typedToken, (now) => (now === token ? '' : now))
+  // Emptied as soon as cswap took the key, before the refresh that follows.
+  const taken = (reply: ChangeAnswer): ChangeAnswer => {
+    if (reply.ok) update(typedToken, (now) => (now === token ? '' : now))
+    return reply
+  }
+  await add(ADD_TOKEN, async () => taken(await plugin.request('cswap.addToken', { token: token.trim() }, CHANGE_TIMEOUT)))
 }
 
 /** The result of the Add tab's last add, last on the tab so nothing moves when it shows. */
@@ -571,7 +576,9 @@ function AddResult() {
 
 /** The three ways cswap adds an account; the sign-in, whose steps grow as they come, comes last. */
 function AddAccount() {
-  const busy = read(changing)
+  const running = read(signIn)
+  // While a new sign-in runs, an add would look like the account it stored.
+  const busy = read(changing) || (running?.key === signInTargetKey(null) && running.running)
   const token = read(typedToken)
   const submit = (): void => {
     if (!busy && token.trim() !== '') void addToken(token)
