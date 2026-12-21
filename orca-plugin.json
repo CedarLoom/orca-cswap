@@ -63,7 +63,7 @@
   ],
   "cover": {
     "path": "docs/images/cswap-cover.png",
-    "alt": "The orca-cswap panel: three Claude accounts with their plan and 5-hour, weekly and Fable usage gauges, one amber near its weekly limit"
+    "alt": "cswap with its arrows mark, next to the panel: three Claude accounts with their plan and 5-hour, weekly and Fable usage gauges, one amber near its weekly limit"
   },
   "screenshots": [
     {
