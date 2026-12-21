@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.8.0](https://github.com/CedarLoom/orca-cswap/compare/v0.7.0...v0.8.0) (2026-12-21)
+
+
+### Features
+
+* add a 16:10 cover and a separate screenshot to the plugin listing ([#116](https://github.com/CedarLoom/orca-cswap/issues/116)) ([1330df3](https://github.com/CedarLoom/orca-cswap/commit/1330df30e3dfa4bc779251934188804c59f9cf68))
+* use a branded cover and the arrows mark in the plugin listing ([#118](https://github.com/CedarLoom/orca-cswap/issues/118)) ([d534617](https://github.com/CedarLoom/orca-cswap/commit/d53461754768b8d73041a0130d6c16a6b06a4506))
+
 ## [0.7.0](https://github.com/CedarLoom/orca-cswap/compare/v0.6.2...v0.7.0) (2026-12-18)
 
 
