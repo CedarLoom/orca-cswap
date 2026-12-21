@@ -62,13 +62,13 @@
     }
   ],
   "cover": {
-    "path": "docs/images/cswap-panel-wide.png",
-    "alt": "The orca-cswap panel listing three Claude accounts with their plan and usage gauges"
+    "path": "docs/images/cswap-cover.png",
+    "alt": "The orca-cswap panel: three Claude accounts with their plan and 5-hour, weekly and Fable usage gauges, one amber near its weekly limit"
   },
   "screenshots": [
     {
-      "path": "docs/images/cswap-panel-wide.png",
-      "alt": "The orca-cswap panel listing three Claude accounts with their plan and usage gauges"
+      "path": "docs/images/cswap-panel.png",
+      "alt": "The orca-cswap panel: three Claude accounts with their plan and 5-hour, weekly and Fable usage gauges, one amber near its weekly limit"
     }
   ]
 }

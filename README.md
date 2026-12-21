@@ -6,7 +6,7 @@ This plugin for [Orca](https://github.com/stablyai/orca), an app for running cod
 
 It reads, except for one switch per account that turns the account on or off in cswap, a **Use account** button that switches Claude Code to that account, a button that runs `cswap login N` for an account whose sign-in has expired, an **Add** tab that adds accounts to cswap, and a **Limits** tab that sets cswap's switch lines and the model groups it switches on; turning off the active account first switches Claude Code to the next account that is on. It changes no other cswap setting. Its readings use none of your Claude usage, unless you turned on cswap's usage probe (see [What the plugin runs](#what-the-plugin-runs)).
 
-![The orca-cswap panel in Orca: three Claude accounts with their plans (Max 5x, Team) and a usage gauge for the 5-hour, weekly and Fable windows, one account highlighted amber near its weekly limit and the active one marked](docs/images/cswap-panel-wide.png)
+![The orca-cswap panel in Orca: three Claude accounts with their plans (Max 5x, Team) and a usage gauge for the 5-hour, weekly and Fable windows, one account highlighted amber near its weekly limit and the active one marked](docs/images/cswap-panel.png)
 
 ## Install
 
