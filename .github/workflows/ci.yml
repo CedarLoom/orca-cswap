@@ -37,7 +37,7 @@ jobs:
   plugin:
     if: ${{ github.event_name != 'push' }}
     permissions: { contents: read }
-    uses: CedarLoom/.github/.github/workflows/reusable-orca-plugin-checks.yml@c5431c3f439198e36fa69fe919cd7fcbc14e21c7 # v3.0.0
+    uses: CedarLoom/.github/.github/workflows/reusable-orca-plugin-checks.yml@a26c32a7dd062c8aa8fcae694afc122953053ea9 # v3.0.1
   check:
     if: ${{ always() && github.event_name != 'push' }}
     needs: [gates, plugin]
