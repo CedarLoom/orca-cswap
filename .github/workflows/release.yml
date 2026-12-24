@@ -1,7 +1,8 @@
 name: Release
 
-# release-please from the Conventional Commits on main (release-please-config.json); AGENTS.md has the App setup. The job
-# finish names each release "orca-cswap vX.Y.Z" with one flat list of notes (LandinHaus/handbook decision 0020).
+# release-please from the Conventional Commits on main (release-please-config.json). The App setup is in
+# docs/ci-conventions.md of LandinHaus/workflows. The job finish names each release "orca-cswap vX.Y.Z" with one flat list of
+# notes (LandinHaus/handbook decision 0020).
 on:
   push:
     branches: [main]
