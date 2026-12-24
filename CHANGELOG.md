@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.1](https://github.com/CedarLoom/orca-cswap/compare/v0.8.0...v0.8.1) (2026-12-24)
+
+
+### Documentation
+
+* a leaner AGENTS.md ([#124](https://github.com/CedarLoom/orca-cswap/issues/124)) ([4cb1635](https://github.com/CedarLoom/orca-cswap/commit/4cb163598c6116ce63ca549aeef153cad0676873))
+
 ## [0.8.0](https://github.com/CedarLoom/orca-cswap/compare/v0.7.0...v0.8.0) (2026-12-21)
 
 
