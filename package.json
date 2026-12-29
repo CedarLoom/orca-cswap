@@ -9,7 +9,7 @@
   "devDependencies": {
     "@landinhaus/workflows": "github:LandinHaus/workflows#v0.20.1",
     "@types/node": "22.20.8",
-    "oxlint": "1.98.0",
+    "oxlint": "1.99.0",
     "oxlint-tsgolint": "7.1.2000",
     "typescript": "7.1.2"
   }
